@@ -1,0 +1,50 @@
+Вот финальное, полное ТЗ для ИИ, учитывающее все ваши правки (кнопки-иконки с тултипами остаются, название игры — главный акцент, мобильная версия с тач-контролем).
+
+---
+
+### ТЗ для ИИ: Правки UI (React + TS + Tailwind) и Мобильный HUD
+
+**Роль:** Ты — Senior Frontend-разработчик (React + TypeScript + Tailwind CSS). 
+**Контекст:** Игра на Three.js (без R3F). UI в React. Связь через `engineRef.current` (вызовы методов) и коллбэки (`onHudUpdate`).
+**Задача:** Исправить главное меню, ПК-HUD и реализовать мобильный тач-контроль.
+
+---
+
+#### 1. Главное меню (Экран 1)
+*   **Название игры:** «Tardigrade: Slow Quest» не должно быть просто строчкой. Сделай его крупным, выразительным (например, `text-4xl md:text-5xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-emerald-300 to-cyan-500 drop-shadow-lg`), чтобы оно читалось как логотип.
+*   **Кнопки:** Оставь круглые иконки (Play, Refresh, Sparkles, Shield, Globe, Sound, Settings). 
+    *   **Обязательно:** Добавь тултипы (всплывающие подсказки) для каждой кнопки. Используй Tailwind-группы (`group relative` + `group-hover:opacity-100`) или атрибут `title`. Текст подсказок: «Continue Journey», «New Journey», «NG+ Play as Bub», «NG+ Barrel Mode», «Settings».
+    *   Выровняй иконки в аккуратную сетку (`grid grid-cols-4 gap-4` или `flex gap-3`), чтобы они не «плавали» по панели.
+
+#### 2. ПК-HUD (Экран 2, Desktop)
+*   **Нижняя панель:**
+    *   Собери все кнопки в один контейнер с `flex justify-center items-center gap-2`. Убери обрезку краев (используй `w-full max-w-4xl mx-auto`).
+    *   Кнопку **«Reset»** убери из отдельного нижнего ряда. Перенеси её в правый верхний угол (к иконкам меню/звука) или сделай маленькой иконкой в конце нижней панели.
+    *   Все кнопки — одинаковой высоты (`h-10` или `h-12`).
+*   **Плашки статусов** («TUN ANABIOSIS», «Warm Draft»):
+    *   Убери из центра экрана. Перенеси в левый верхний угол, **под** полоски ресурсов, выстроив в колонку (`flex flex-col gap-1`).
+*   **Полоски ресурсов** (Moisture / Algae Fuel):
+    *   Добавь `pr-2` к контейнеру, чтобы цифры «96%» и «100%» не обрезались.
+    *   Текст сделай белым с тенью (`text-white drop-shadow-md`) для контраста на фоне воды.
+
+#### 3. Мобильный HUD (Mobile)
+*   **Определение платформы:** Напиши хук `useIsMobile()` (проверка `matchMedia('(pointer: coarse)')` или `navigator.maxTouchPoints > 0`). В `GameHUD` рендери либо `<DesktopHUD />`, либо `<MobileHUD />`.
+*   **Скрытие ПК-подсказок:** На мобилке блок с «Right Click», «T», «J», «Q», «C» не рендерить.
+*   **Виртуальный стик (левый нижний угол):**
+    *   Круглая зона (`w-24 h-24 rounded-full bg-white/10 border border-white/20`).
+    *   При касании (`onTouchStart`, `onTouchMove`, `onTouchEnd`) передавай нормализованный вектор в движок: `engineRef.current.setJoystick(x, y)`.
+*   **Экшн-кнопки (правый нижний угол):**
+    *   Крупные круглые кнопки (мин. `w-16 h-16`).
+    *   Сетка: `grid grid-cols-2 gap-3`.
+    *   Кнопки: Прыжок (`triggerJump`), Бочка (`triggerBarrel`), Гидромедуза (`triggerHydroJelly`), Водное чувство (`triggerWaterSense`).
+    *   Добавь `active:scale-95 touch-manipulation` для тактильной отдачи.
+*   **Safe Area:** Добавь `pb-[env(safe-area-inset-bottom)]` к нижним панелям, чтобы кнопки не уходили под системные жесты.
+
+---
+
+**Формат ответа от ИИ:**
+*   Код хука `useIsMobile.ts`.
+*   Изменения в `GameHUD.tsx` (условный рендеринг Desktop/Mobile).
+*   Компонент `MobileControls.tsx` (стик + кнопки с привязкой к `engineRef`).
+*   Изменения в JSX/Tailwind для главного меню (логотип + тултипы) и нижней панели ПК-HUD (выравнивание, перенос Reset).
+*   **Без R3F.** Только чистый React + Three.js.

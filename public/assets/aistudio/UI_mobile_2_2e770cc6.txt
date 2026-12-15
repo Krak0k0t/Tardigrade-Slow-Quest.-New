@@ -1,0 +1,64 @@
+Ты — Senior Frontend-разработчик (React + TypeScript + Tailwind CSS). Ты работаешь над UI для игры на vanilla Three.js (без R3F).
+Твоя задача: Реализовать кроссплатформенный HUD (ПК + мобилка).
+Важное правило: Не предлагай альтернативных дизайнов, не меняй архитектуру. Строго следуй заданию.
+
+Контекст:
+Есть компонент GameHUD.tsx. Есть engineRef с методами triggerJump(), triggerBarrel(), triggerHydroJelly(), triggerWaterSense(), setJoystick(x, y).
+Сейчас на мобилке отображается ПК-версия (с текстами «Right Click», «T», «J»), что неверно.
+
+Задача 1: Хук useIsMobile
+
+    Создай хук useIsMobile.ts.
+
+    Логика: window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0.
+
+    Возвращает boolean.
+
+Задача 2: GameHUD.tsx (Условный рендеринг)
+
+    Импортируй useIsMobile.
+
+    Если isMobile === true — рендери <MobileControls engineRef={engineRef} /> и НЕ рендери DesktopHUD.
+
+    Если isMobile === false — рендери <DesktopHUD engineRef={engineRef} />.
+
+Задача 3: MobileControls.tsx (Создать с нуля)
+Создай компонент MobileControls, который принимает engineRef. Требования:
+
+    Виртуальный стик (слева внизу):
+
+        Круглая зона: w-32 h-32 rounded-full bg-white/10 border-2 border-white/30 backdrop-blur-sm touch-none select-none.
+
+        Внутри — бегунок: w-12 h-12 bg-white/50 rounded-full.
+
+        Обработчики onTouchStart, onTouchMove, onTouchEnd. При движении вычисляй deltaX и deltaY, нормализуй и вызывай engineRef.current.setJoystick(x, y).
+
+    Экшн-кнопки (справа внизу):
+
+        Контейнер: grid grid-cols-2 gap-4.
+
+        4 кнопки: Прыжок (triggerJump), Бочка (triggerBarrel), Гидромедуза (triggerHydroJelly), Водное чувство (triggerWaterSense).
+
+        Стиль: w-20 h-20 rounded-full bg-black/50 border border-white/20 text-white flex flex-col items-center justify-center active:scale-95 touch-manipulation.
+
+        Внутри: иконка + текст (text-xs).
+
+    Safe Area: Добавь pb-[env(safe-area-inset-bottom)] к контейнеру.
+
+    Скрытие ПК-подсказок: Убедись, что в MobileControls нет текстов «Right Click», «T», «J», «Q», «C».
+
+Задача 4: Правки DesktopHUD (Только 2 пункта)
+
+    Нижняя панель: Убери обрезку. Все кнопки — одинаковой высоты (h-12). Контейнер: flex justify-center items-center gap-2 w-full max-w-3xl mx-auto.
+
+    Верхний правый угол: Добавь gap-2 между иконками меню/звука/камеры.
+
+Формат ответа:
+
+    Код useIsMobile.ts.
+
+    Код MobileControls.tsx (полный, с обработчиками тача).
+
+    Код GameHUD.tsx (только логика переключения и вызовы).
+
+    Никаких объяснений, только код. Если нужен DesktopHUD — оставь его как заглушку, но убедись, что на мобилке он не рендерится.

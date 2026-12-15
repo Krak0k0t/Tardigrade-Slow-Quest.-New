@@ -1,0 +1,37 @@
+ТЗ: Адаптивный HUD (React + Tailwind) для PC/Mobile
+
+1. Определение платформы
+
+    Написать хук useIsMobile(): проверка matchMedia('(pointer: coarse)') или navigator.maxTouchPoints > 0.
+
+    В GameHUD рендерить <DesktopHUD /> или <MobileHUD /> в зависимости от хука.
+
+2. Desktop HUD (ПК)
+
+    Кнопка «Tun Barrel»: убрать перенос строки, сделать flex items-center gap-2 (иконка + текст в одну строку).
+
+    Статусы (TUN ANABIOSIS, Warm Draft, Noon Warmth): убрать из центра → перенести в левый верхний угол под ресурсы, либо сделать toast-уведомлениями (исчезают через 3 сек).
+
+    Полоски ресурсов: увеличить высоту (h-3), добавить bg-black/40 backdrop-blur-sm rounded-full, иконки и текст процентов.
+
+3. Mobile HUD (тач)
+
+    Убрать текстовые подсказки клавиш.
+
+    Экшн-кнопки: сделать крупными (min-w-[64px] min-h-[64px]), расположить в правом нижнем углу сеткой (grid grid-cols-2 gap-3), добавить active:scale-95 touch-manipulation.
+
+    Джойстик: левый нижний угол (если нужен — передавать вектор в engineRef.current).
+
+    Отступы: pb-[env(safe-area-inset-bottom)], чтобы не уходить под жесты.
+
+    Статусы: toast или верхняя панель (не перекрывать центр).
+
+4. Связь с движком
+
+    Все кнопки → вызовы engineRef.current?.triggerJump(), engineRef.current?.triggerBarrel() и т.д.
+
+    Ресурсы → данные из onHudUpdate в useState.
+
+5. Адаптивность
+
+    Проверить landscape на мобилке: HUD не должен перекрывать персонажа и вылезать за границы.

@@ -1,0 +1,36 @@
+Ты — Senior Frontend Developer (React + TypeScript + Tailwind).
+Критически важно: Не анализируй существующие файлы. Не предлагай альтернатив. Просто выполни задачу ниже и выдай код.
+
+Задача: Создать новый файл MobileControls.tsx с нуля.
+Контекст: Есть engineRef (ref на Three.js движок). У него есть методы: setJoystick(x, y), triggerJump(), triggerBarrel(), triggerHydroJelly(), triggerWaterSense().
+
+Требования к MobileControls.tsx:
+
+    Пропсы: { engineRef: React.RefObject<any> }.
+
+    Разметка: Возвращай <div className="absolute inset-0 pointer-events-none z-50">. Внутри — два блока (pointer-events-auto).
+
+    Джойстик (слева внизу):
+
+        Контейнер: absolute bottom-8 left-8 w-32 h-32 rounded-full bg-white/10 border-2 border-white/30 backdrop-blur-sm touch-none.
+
+        Внутри: бегунок w-12 h-12 bg-white/50 rounded-full absolute (позиционируй через style={{ transform: translate(...) }}).
+
+        Обработчики: onTouchStart, onTouchMove, onTouchEnd. При движении вычисляй dx, dy, нормализуй и вызывай engineRef.current?.setJoystick(x, y).
+
+    Кнопки (справа внизу):
+
+        Контейнер: absolute bottom-8 right-8 grid grid-cols-2 gap-3.
+
+        4 кнопки (Прыжок, Бочка, Гидромедуза, Водное чувство).
+
+        Стиль кнопки: w-16 h-16 rounded-full bg-black/60 border border-white/20 text-white flex flex-col items-center justify-center active:scale-95 touch-manipulation.
+
+        Внутри: SVG-иконка + <span className="text-[10px] mt-1">Текст</span>.
+
+        onClick: вызывай соответствующий метод из engineRef.current.
+
+    Никаких текстов «Right Click», «T», «J». Только тач-элементы.
+
+Формат ответа:
+Только код MobileControls.tsx. Без объяснений. Без лишних файлов. Если не хватает данных — используй заглушки (any).

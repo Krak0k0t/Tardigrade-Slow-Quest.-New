@@ -1,0 +1,366 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Playfair Display', 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --ui-scale: 1;
+    --moss-bg: rgba(6, 12, 10, 0.56);
+    --moss-bg-deep: rgba(5, 10, 8, 0.72);
+    --moss-border: rgba(194, 163, 90, 0.44);
+    --bronze-accent: #c2a35a;
+    --dew-glow: rgba(194, 163, 90, 0.18);
+    --moon-ink: #e4efe8;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0b1914;
+    color: var(--moon-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    touch-action: none;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid #c2a35a;
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* World-Integrated UI: dark translucent panels with thin bronze-gold (#c2a35a) trim */
+.world-panel {
+  contain: style;
+  background: linear-gradient(155deg, rgba(6, 11, 9, 0.62) 0%, rgba(4, 8, 7, 0.56) 100%);
+  border: 1px solid var(--moss-border);
+  border-radius: 18px 9px 20px 10px;
+  box-shadow:
+    0 12px 32px rgba(2, 6, 5, 0.55),
+    inset 0 1px 0 rgba(194, 163, 90, 0.16);
+}
+
+.world-panel-dew {
+  contain: style;
+  background: linear-gradient(160deg, rgba(6, 14, 15, 0.6) 0%, rgba(4, 10, 10, 0.56) 100%);
+  border: 1px solid rgba(194, 163, 90, 0.4);
+  border-radius: 16px 22px 14px 22px;
+  box-shadow:
+    0 10px 28px rgba(2, 8, 10, 0.52),
+    inset 0 1px 0 rgba(194, 163, 90, 0.14);
+}
+
+:root:not([data-reduced-effects="true"]) .world-panel,
+:root:not([data-reduced-effects="true"]) .world-panel-dew {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+body.high-contrast .world-panel,
+body.high-contrast .world-panel-dew {
+  background: rgba(0, 0, 0, 0.96) !important;
+  border-color: rgba(167, 243, 208, 0.72) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85) !important;
+}
+
+.world-text-shadow {
+  text-shadow:
+    0 1px 4px rgba(5, 16, 13, 0.88),
+    0 0 12px rgba(134, 239, 172, 0.16);
+}
+
+.world-jelly-btn {
+  transition:
+    transform 210ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 200ms ease,
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.world-jelly-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.025);
+}
+
+.world-jelly-btn:active:not(:disabled) {
+  transform: scale(0.95, 1.03);
+}
+
+@keyframes uiBreatheOpacity {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes uiTremor {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-2.5px) rotate(-0.3deg);
+  }
+  45% {
+    transform: translateX(2.5px) rotate(0.3deg);
+  }
+  70% {
+    transform: translateX(-1.5px);
+  }
+}
+
+@keyframes dewReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ui-breathe {
+  position: relative;
+}
+
+.ui-breathe::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 18px 1px rgba(94, 234, 212, 0.2),
+    inset 0 1px 0 rgba(196, 244, 220, 0.26);
+  animation: uiBreatheOpacity 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.ui-tremor {
+  animation: uiTremor 0.36s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dew-reveal {
+  animation: dewReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes rotiferCoronaSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rotiferInch {
+  0%,
+  100% {
+    transform: scaleX(1) scaleY(1) translateY(0);
+  }
+  45% {
+    transform: scaleX(0.86) scaleY(1.12) translateY(-3px) rotate(-3deg);
+  }
+  75% {
+    transform: scaleX(1.1) scaleY(0.93) translateY(1px) rotate(2deg);
+  }
+}
+
+@keyframes rotiferCrawlOff {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  18% {
+    transform: translate3d(12vw, -5px, 0) scale(1.04);
+    opacity: 1;
+  }
+  42% {
+    transform: translate3d(38vw, 3px, 0) scale(1.02);
+    opacity: 1;
+  }
+  68% {
+    transform: translate3d(68vw, -4px, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(115vw, 2px, 0) scale(0.96);
+    opacity: 0.9;
+  }
+}
+
+.rotifer-corona {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rotiferCoronaSpin 2.6s linear infinite;
+}
+
+.rotifer-crawling .rotifer-corona {
+  animation: rotiferCoronaSpin 0.45s linear infinite;
+}
+
+.rotifer-crawling {
+  animation: rotiferCrawlOff 760ms cubic-bezier(0.35, 0.05, 0.55, 0.95) forwards;
+}
+
+.rotifer-crawling .rotifer-body {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rotiferInch 210ms ease-in-out infinite;
+}
+
+.ui-scaled {
+  transform: scale(var(--ui-scale));
+}
+
+@keyframes ctaPulseRing {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(1.06, 1.18);
+  }
+}
+
+@keyframes arrowNudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes bannerEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.94);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+.cta-juicy {
+  background: linear-gradient(135deg, #fde68a 0%, #f59e0b 55%, #d97706 100%);
+  color: #160e03;
+  box-shadow: 0 6px 24px rgba(245, 158, 11, 0.42);
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.16s ease;
+}
+
+.cta-juicy::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 2px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.45);
+  animation: ctaPulseRing 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cta-juicy:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.03);
+  filter: brightness(1.06);
+}
+
+.cta-juicy:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cta-arrow-nudge {
+  display: inline-block;
+  animation: arrowNudge 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.exit-banner-enter {
+  animation: bannerEnter 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+:root[data-reduced-effects="true"] .ui-breathe,
+:root[data-reduced-effects="true"] .ui-breathe::after,
+:root[data-reduced-effects="true"] .ui-tremor,
+:root[data-reduced-effects="true"] .dew-reveal,
+:root[data-reduced-effects="true"] .cta-juicy,
+:root[data-reduced-effects="true"] .cta-juicy::after,
+:root[data-reduced-effects="true"] .cta-arrow-nudge,
+:root[data-reduced-effects="true"] .exit-banner-enter,
+:root[data-reduced-effects="true"] .rotifer-corona {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-breathe,
+  .ui-breathe::after,
+  .ui-tremor,
+  .dew-reveal,
+  .cta-juicy,
+  .cta-juicy::after,
+  .cta-arrow-nudge,
+  .exit-banner-enter,
+  .rotifer-corona {
+    animation: none !important;
+  }
+  .world-jelly-btn {
+    transition: none;
+  }
+}
+
+/* Custom crisp scrollbar inside modals/drawers */
+.quest-scroll {
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(136, 216, 176, 0.35) transparent;
+}
+.quest-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.quest-scroll::-webkit-scrollbar-thumb {
+  background: rgba(136, 216, 176, 0.35);
+  border-radius: 3px;
+}
