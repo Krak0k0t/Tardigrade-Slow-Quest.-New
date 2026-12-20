@@ -18,6 +18,7 @@ class ProceduralAndKtx2AssetManager {
   private surfaceCache = new Map<string, CachedTextureRecord>();
   private bundleCache = new Map<string, Record<string, THREE.CanvasTexture>>();
   private canvasTextureCache = new Map<string, THREE.CanvasTexture>();
+  private bitmapCache = new Map<string, ImageBitmap>();
   private ktx2Loader: KTX2Loader | null = null;
   private ktx2Supported = false;
   private ktx2TranscoderPath = '';
@@ -139,6 +140,60 @@ class ProceduralAndKtx2AssetManager {
     tex.repeat.set(rep, rep);
     tex.anisotropy = safeAniso;
     return tex;
+  }
+
+  /**
+   * Returns a cached THREE.CanvasTexture backed by OffscreenCanvas (and optional ImageBitmap snapshot)
+   * so identical procedural maps never trigger redundant 2D rasterization or duplicate WebGLTexture uploads.
+   */
+  public getOrCreateCanvasTexture(
+    name: string,
+    logicalSize: number,
+    textureScale: number,
+    anisotropy: number,
+    producer: (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, logicalSize: number) => void,
+    options: {
+      srgb?: boolean;
+      repeat?: number;
+      variant?: string;
+    } = {}
+  ): THREE.CanvasTexture {
+    const safeLogicalSize = Number.isFinite(logicalSize) && logicalSize > 0 ? logicalSize : 64;
+    const safeScale = Number.isFinite(textureScale) && textureScale > 0 ? textureScale : 1;
+    const safeAniso = Number.isFinite(anisotropy) ? Math.max(1, Math.round(anisotropy)) : 1;
+    const pixelSize = Math.max(64, Math.round(safeLogicalSize * safeScale));
+    const variant = `${options.variant ?? 'default'}@r${options.repeat ?? 1}@a${safeAniso}@${options.srgb ? 'srgb' : 'lin'}`;
+    const texKey = this.buildKey(`tex_${name}`, pixelSize, variant);
+    const existing = this.canvasTextureCache.get(texKey);
+    if (existing) {
+      return existing;
+    }
+    const created = this.createCanvasTextureFromCache(
+      name,
+      safeLogicalSize,
+      safeScale,
+      safeAniso,
+      producer,
+      options
+    );
+    if (typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined') {
+      const surfRec = this.surfaceCache.get(this.buildKey(name, pixelSize, options.variant ?? 'default'));
+      if (surfRec && surfRec.surface instanceof OffscreenCanvas && !this.bitmapCache.has(texKey)) {
+        void createImageBitmap(surfRec.surface)
+          .then((bmp) => {
+            if (!this.canvasTextureCache.has(texKey)) {
+              bmp.close();
+              return;
+            }
+            this.bitmapCache.set(texKey, bmp);
+          })
+          .catch(() => {
+            // Best-effort bitmap warm-up; CanvasTexture remains valid without it.
+          });
+      }
+    }
+    this.canvasTextureCache.set(texKey, created);
+    return created;
   }
 
   /**
@@ -309,13 +364,24 @@ class ProceduralAndKtx2AssetManager {
 
   public clearRuntimeCaches(): void {
     this.surfaceCache.clear();
-    this.bundleCache.forEach((bundle) => {
-      Object.values(bundle).forEach((tex) => tex.dispose());
-    });
+    for (const bundle of this.bundleCache.values()) {
+      const textures = Object.values(bundle);
+      for (let i = 0; i < textures.length; i++) {
+        textures[i].dispose();
+      }
+    }
     this.bundleCache.clear();
-    this.canvasTextureCache.forEach((t) => t.dispose());
+    for (const tex of this.canvasTextureCache.values()) {
+      tex.dispose();
+    }
     this.canvasTextureCache.clear();
-    this.ktx2TextureCache.forEach((t) => t.dispose());
+    for (const bmp of this.bitmapCache.values()) {
+      bmp.close();
+    }
+    this.bitmapCache.clear();
+    for (const tex of this.ktx2TextureCache.values()) {
+      tex.dispose();
+    }
     this.ktx2TextureCache.clear();
     this.ktx2Loader?.dispose();
     this.ktx2Loader = null;

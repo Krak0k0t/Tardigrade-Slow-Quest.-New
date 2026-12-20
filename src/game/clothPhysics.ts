@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MaterialBank } from './materials';
 
 export interface VerletCapeConfig {
@@ -71,8 +72,8 @@ export function createVerletCapeState(cfg: VerletCapeConfig = DEFAULT_CAPE_CONFI
   const stepZ = cfg.length / Math.max(1, cfg.rows - 1);
   const stepY = 0.18 / Math.max(1, cfg.rows - 1);
   const restDx = cfg.width / Math.max(1, cfg.cols - 1);
-  const restDz = Math.hypot(stepZ, stepY);
-  const restDiag = Math.hypot(restDx, restDz);
+  const restDz = Math.sqrt(stepZ * stepZ + stepY * stepY);
+  const restDiag = Math.sqrt(restDx * restDx + restDz * restDz);
 
   for (let r = 0; r < cfg.rows; r++) {
     const vNorm = r / Math.max(1, cfg.rows - 1);
@@ -137,7 +138,9 @@ function solveConstraint(
   const dz = pos[b + 2] - pos[a + 2];
   const distSq = dx * dx + dy * dy + dz * dz;
   const restSq = restLen * restLen;
-  if (Math.abs(distSq - restSq) < restSq * 0.0005) return;
+  const deltaSq = distSq - restSq;
+  const tolSq = restSq * 0.0005;
+  if (deltaSq < tolSq && deltaSq > -tolSq) return;
   const dist = Math.sqrt(distSq) || 1e-5;
   const diff = (dist - restLen) / dist;
 
@@ -170,20 +173,29 @@ export function stepVerletCape(state: VerletCapeState, params: VerletCapeStepPar
   const invRowsM1 = 1 / Math.max(1, rows - 1);
   const invColsM1 = 1 / Math.max(1, cols - 1);
 
+  const safeTime = Number.isFinite(params.time) ? params.time : 0;
   const wet = Math.max(0, Math.min(1, Number.isFinite(params.wetness) ? params.wetness : 0.35));
   const safeSpeed = Number.isFinite(params.speed) ? Math.max(0, params.speed) : 0;
-  const glideW = Math.max(0, Math.min(1, params.glideWeight ?? 0));
-  const swimW = Math.max(0, Math.min(1, params.swimWeight ?? 0));
-  const flourishW = Math.max(0, Math.min(1, params.flourishWeight ?? 0));
-  const damping = 0.91 - wet * 0.035 - swimW * 0.04;
-  const gravityY = -7.8 - wet * 2.1 + glideW * 4.4 + swimW * 6.8;
-  const propDragZ = -1.6 - safeSpeed * 1.95 - (params.sprayWeight ?? 0) * 1.4 - glideW * 1.1 - swimW * 1.3;
-  const turnBillowX = THREE.MathUtils.clamp(-(Number.isFinite(params.turnRate) ? params.turnRate : 0) * 0.92, -4.8, 4.8);
+  const rawGlide = Number.isFinite(params.glideWeight) ? (params.glideWeight as number) : 0;
+  const rawSwim = Number.isFinite(params.swimWeight) ? (params.swimWeight as number) : 0;
+  const rawFlourish = Number.isFinite(params.flourishWeight) ? (params.flourishWeight as number) : 0;
+  const rawSpray = Number.isFinite(params.sprayWeight) ? (params.sprayWeight as number) : 0;
+  const glideW = Math.max(0, Math.min(1, rawGlide));
+  const swimW = Math.max(0, Math.min(1, rawSwim));
+  const flourishW = Math.max(0, Math.min(1, rawFlourish));
+  const sprayW = Math.max(0, Math.min(1, rawSpray));
+  const damping = 0.91 - wet * 0.042 - swimW * 0.04;
+  const gravityY = -7.8 - wet * 2.4 + glideW * 4.4 + swimW * 6.8;
+  const propDragZ = -1.6 - safeSpeed * 1.95 - sprayW * 1.4 - glideW * 1.1 - swimW * 1.3 + wet * 0.45;
+  const clampedTurn = THREE.MathUtils.clamp(-(Number.isFinite(params.turnRate) ? params.turnRate : 0), -6, 6);
+  const turnBillowX = THREE.MathUtils.clamp(clampedTurn * 0.94 * (1 - wet * 0.28), -4.8, 4.8);
   const safeVelY = Number.isFinite(params.velY) ? params.velY : 0;
   const jumpBillowY = params.isGrounded ? 0 : THREE.MathUtils.clamp(-safeVelY * 0.85, -3.5, 5.2) + glideW * 3.2;
   const flourishLift = flourishW * 4.2;
-  const windBaseX = params.windX ?? 0;
-  const windBaseZ = params.windZ ?? 0;
+  const windBaseX = Number.isFinite(params.windX) ? (params.windX as number) : 0;
+  const windBaseZ = Number.isFinite(params.windZ) ? (params.windZ as number) : 0;
+  const windMag = Math.min(5, Math.sqrt(windBaseX * windBaseX + windBaseZ * windBaseZ));
+  const dryCrispFactor = 1 - wet * 0.55;
 
   for (let r = 0; r < rows; r++) {
     const vNorm = r * invRowsM1;
@@ -202,7 +214,8 @@ export function stepVerletCape(state: VerletCapeState, params: VerletCapeStepPar
         continue;
       }
 
-      const edgeSpan = Math.abs(c * invColsM1 - 0.5) * 2;
+      const uCentered = c * invColsM1 - 0.5;
+      const edgeSpan = Math.abs(uCentered) * 2;
       const px = pos[idx];
       const py = pos[idx + 1];
       const pz = pos[idx + 2];
@@ -215,25 +228,34 @@ export function stepVerletCape(state: VerletCapeState, params: VerletCapeStepPar
       prevPos[idx + 1] = py;
       prevPos[idx + 2] = pz;
 
-      const flutterPhase = params.time * (3.8 + safeSpeed * 0.65) + r * 0.7 + c * 0.45;
-      const edgeMicroRipple = Math.sin(params.time * 9.2 + r * 1.15 - c * 0.8) * (0.18 + safeSpeed * 0.14) * tailWeight;
-      const wingtipUpdraft = edgeSpan * vNorm * glideW * 3.1;
-      const swimUndulateY = swimW * Math.sin(params.time * 5.8 - r * 0.62) * (1.2 + vNorm * 1.4);
-      const swimRippleX = swimW * Math.cos(params.time * 4.2 - r * 0.48) * 0.9;
+      const flutterPhase = safeTime * (3.8 + safeSpeed * 0.65 + windMag * 0.35) + r * 0.7 + c * 0.45;
+      const edgeMicroRipple =
+        Math.sin(safeTime * 9.2 + r * 1.15 - c * 0.8) *
+        (0.18 + safeSpeed * 0.14 + windMag * 0.12) *
+        tailWeight *
+        dryCrispFactor;
+      const wingtipUpdraft =
+        edgeSpan * vNorm * (glideW * (3.55 + Math.max(-0.5, Math.min(0.5, clampedTurn * 0.15 * uCentered))) + windMag * 0.42 * dryCrispFactor);
+      const vortexCurlY = Math.abs(turnBillowX) * edgeSpan * vNorm * 0.38 * dryCrispFactor;
+      const capillaryClingX = wet * -uCentered * vNorm * 0.75;
+      const swimUndulateY = swimW * (Math.sin(safeTime * 6.0 - r * 0.68) * (1.25 + vNorm * 1.55) + 0.85 * vNorm);
+      const swimRippleX = swimW * Math.cos(safeTime * 4.8 - r * 0.56) * (0.95 + vNorm * 0.45);
       const gustX =
-        Math.sin(flutterPhase) * (0.65 + safeSpeed * 0.35) +
+        Math.sin(flutterPhase) * (0.65 + safeSpeed * 0.35) * dryCrispFactor +
         edgeMicroRipple * 0.55 +
-        windBaseX +
+        windBaseX * (0.75 + vNorm * 0.45) +
         swimRippleX +
-        flourishW * Math.sin(params.time * 14 + r * 0.5) * 2.4;
+        capillaryClingX +
+        flourishW * Math.sin(safeTime * 14 + r * 0.5) * 2.4;
       const gustY =
-        Math.cos(flutterPhase * 1.2) * (0.42 + safeSpeed * 0.16) +
+        Math.cos(flutterPhase * 1.2) * (0.42 + safeSpeed * 0.16) * dryCrispFactor +
         edgeMicroRipple +
         jumpBillowY +
         wingtipUpdraft +
+        vortexCurlY +
         flourishLift +
         swimUndulateY;
-      const gustZ = Math.sin(flutterPhase * 0.8) * 0.35 + propDragZ + windBaseZ;
+      const gustZ = Math.sin(flutterPhase * 0.8) * 0.35 + propDragZ + windBaseZ * (0.75 + vNorm * 0.45);
 
       pos[idx] = px + vx + (gustX + turnBillowX * (0.45 + vNorm * 0.65)) * dtSq;
       pos[idx + 1] = py + vy + (gravityY + gustY) * dtSq;
@@ -243,18 +265,22 @@ export function stepVerletCape(state: VerletCapeState, params: VerletCapeStepPar
 
   // Adaptive constraint relaxation passes (4 under full motion/glide/swim, 2 during calm idle)
   const constraintPasses =
-    safeSpeed > 0.12 || glideW > 0.04 || swimW > 0.04 || flourishW > 0.04 || Math.abs(turnBillowX) > 0.12
+    safeSpeed > 0.12 || glideW > 0.04 || swimW > 0.04 || flourishW > 0.04 || Math.abs(turnBillowX) > 0.12 || windMag > 0.8
       ? 4
       : 2;
   for (let iter = 0; iter < constraintPasses; iter++) {
     for (let r = 0; r < rows; r++) {
       const vRatio = r * invRowsM1;
-      const wingSpreadFactor = (0.84 + vRatio * 0.48) * (1 + glideW * 0.28 * vRatio);
+      const wingSpreadFactor = (0.84 + vRatio * 0.48) * (1 + glideW * 0.28 * vRatio - wet * 0.05 * vRatio);
       for (let c = 0; c < cols; c++) {
         const cur = r * cols + c;
         const pinCur = r === 0;
         if (r > 0 && c + 1 < cols) {
           solveConstraint(pos, cur, cur + 1, state.restDx * wingSpreadFactor, false, false);
+        }
+        if (r > 0 && c + 2 < cols && iter === 0) {
+          // 2-hop horizontal bend stiffness keeps pleats sculptural instead of collapsing during turns
+          solveConstraint(pos, cur, cur + 2, state.restDx * wingSpreadFactor * 1.96, false, false);
         }
         if (r + 1 < rows) {
           solveConstraint(pos, cur, cur + cols, state.restDz, pinCur, false);
@@ -390,24 +416,69 @@ export function createMossSilkCapeMesh(mats: MaterialBank): CapeRenderObject {
   // Sculpted botanical leaf-crest filigree dew-clasp brooch + twin shoulder pins + curved collar bar
   const anchorY = DEFAULT_CAPE_CONFIG.anchorY;
   const anchorZ = DEFAULT_CAPE_CONFIG.anchorZ;
+  const _m = new THREE.Matrix4();
+  const _p = new THREE.Vector3();
+  const _q = new THREE.Quaternion();
+  const _s = new THREE.Vector3();
+  const _e = new THREE.Euler();
 
-  const claspBezelGeo = new THREE.TorusGeometry(0.058, 0.015, 10, 22);
-  const claspBezel = new THREE.Mesh(claspBezelGeo, mats.brushedMetalMat);
-  claspBezel.position.set(0, anchorY + 0.068, anchorZ + 0.014);
-  claspBezel.rotation.x = Math.PI * 0.42;
-  claspBezel.castShadow = true;
+  const toPart = (raw: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    raw.dispose();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const pAttr = g.getAttribute('position');
+    if (!g.getAttribute('uv')) {
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pAttr.count * 2), 2));
+    }
+    return g;
+  };
 
-  const claspCrestGeo = new THREE.OctahedronGeometry(0.036, 0);
-  const claspLeafL = new THREE.Mesh(claspCrestGeo, mats.brushedMetalMat);
-  claspLeafL.position.set(-0.072, anchorY + 0.062, anchorZ + 0.01);
-  claspLeafL.scale.set(1.35, 0.42, 0.72);
-  claspLeafL.rotation.set(0.35, 0, -0.28);
-  const claspLeafR = new THREE.Mesh(claspCrestGeo, mats.brushedMetalMat);
-  claspLeafR.position.set(0.072, anchorY + 0.062, anchorZ + 0.01);
-  claspLeafR.scale.set(1.35, 0.42, 0.72);
-  claspLeafR.rotation.set(0.35, 0, 0.28);
+  const claspBezel = toPart(new THREE.TorusGeometry(0.058, 0.015, 10, 22));
+  claspBezel.rotateX(Math.PI * 0.42);
+  claspBezel.translate(0, anchorY + 0.068, anchorZ + 0.014);
 
-  const claspGemGeo = new THREE.SphereGeometry(0.039, 14, 10);
+  const leafBase = new THREE.OctahedronGeometry(0.036, 0);
+  const claspLeafL = toPart(leafBase.clone());
+  _e.set(0.35, 0, -0.28);
+  _q.setFromEuler(_e);
+  _p.set(-0.072, anchorY + 0.062, anchorZ + 0.01);
+  _s.set(1.35, 0.42, 0.72);
+  _m.compose(_p, _q, _s);
+  claspLeafL.applyMatrix4(_m);
+
+  const claspLeafR = toPart(leafBase);
+  _e.set(0.35, 0, 0.28);
+  _q.setFromEuler(_e);
+  _p.set(0.072, anchorY + 0.062, anchorZ + 0.01);
+  _s.set(1.35, 0.42, 0.72);
+  _m.compose(_p, _q, _s);
+  claspLeafR.applyMatrix4(_m);
+
+  const collarCord = toPart(
+    new THREE.TorusGeometry(DEFAULT_CAPE_CONFIG.width * 0.46, 0.013, 8, 20, Math.PI * 0.72)
+  );
+  _e.set(Math.PI * 0.56, 0, Math.PI * 0.14);
+  _q.setFromEuler(_e);
+  _p.set(0, anchorY + 0.024, anchorZ + 0.01);
+  _s.set(1, 1, 1);
+  _m.compose(_p, _q, _s);
+  collarCord.applyMatrix4(_m);
+
+  const pinBase = new THREE.CylinderGeometry(0.022, 0.026, 0.026, 8);
+  const pinL = toPart(pinBase.clone());
+  pinL.rotateZ(0.24);
+  pinL.translate(-0.21, anchorY + 0.026, anchorZ + 0.008);
+  const pinR = toPart(pinBase);
+  pinR.rotateZ(-0.24);
+  pinR.translate(0.21, anchorY + 0.026, anchorZ + 0.008);
+
+  const metalParts = [claspBezel, claspLeafL, claspLeafR, collarCord, pinL, pinR];
+  const broochMetalGeo = mergeGeometries(metalParts, false);
+  for (let i = 0; i < metalParts.length; i++) metalParts[i].dispose();
+
+  const broochMetalMesh = new THREE.Mesh(broochMetalGeo, mats.brushedMetalMat);
+  broochMetalMesh.castShadow = true;
+
   const claspGemMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0xfcd34d),
     emissive: new THREE.Color(0xd97706),
@@ -416,40 +487,23 @@ export function createMossSilkCapeMesh(mats: MaterialBank): CapeRenderObject {
     clearcoat: 1.0,
     ior: 1.5,
   });
-  const claspGem = new THREE.Mesh(claspGemGeo, claspGemMat);
-  claspGem.scale.set(1.0, 0.76, 1.0);
-  claspGem.position.copy(claspBezel.position);
 
-  const collarCordGeo = new THREE.TorusGeometry(DEFAULT_CAPE_CONFIG.width * 0.46, 0.013, 8, 20, Math.PI * 0.72);
-  const collarCord = new THREE.Mesh(collarCordGeo, mats.brushedMetalMat);
-  collarCord.rotation.set(Math.PI * 0.56, 0, Math.PI * 0.14);
-  collarCord.position.set(0, anchorY + 0.024, anchorZ + 0.01);
+  const claspGem = toPart(new THREE.SphereGeometry(0.039, 14, 10));
+  claspGem.scale(1.0, 0.76, 1.0);
+  claspGem.translate(0, anchorY + 0.068, anchorZ + 0.014);
 
-  const shoulderPinGeo = new THREE.CylinderGeometry(0.022, 0.026, 0.026, 8);
-  const pinL = new THREE.Mesh(shoulderPinGeo, mats.brushedMetalMat);
-  pinL.position.set(-0.21, anchorY + 0.026, anchorZ + 0.008);
-  pinL.rotation.z = 0.24;
-  const pinR = new THREE.Mesh(shoulderPinGeo, mats.brushedMetalMat);
-  pinR.position.set(0.21, anchorY + 0.026, anchorZ + 0.008);
-  pinR.rotation.z = -0.24;
+  const pinGemBase = new THREE.SphereGeometry(0.015, 8, 6);
+  const pinGemL = toPart(pinGemBase.clone());
+  pinGemL.translate(-0.214, anchorY + 0.04, anchorZ + 0.01);
+  const pinGemR = toPart(pinGemBase);
+  pinGemR.translate(0.214, anchorY + 0.04, anchorZ + 0.01);
 
-  const pinGemGeo = new THREE.SphereGeometry(0.015, 8, 6);
-  const pinGemL = new THREE.Mesh(pinGemGeo, claspGemMat);
-  pinGemL.position.set(-0.214, anchorY + 0.04, anchorZ + 0.01);
-  const pinGemR = new THREE.Mesh(pinGemGeo, claspGemMat);
-  pinGemR.position.set(0.214, anchorY + 0.04, anchorZ + 0.01);
+  const gemParts = [claspGem, pinGemL, pinGemR];
+  const broochGemsGeo = mergeGeometries(gemParts, false);
+  for (let i = 0; i < gemParts.length; i++) gemParts[i].dispose();
+  const broochGemsMesh = new THREE.Mesh(broochGemsGeo, claspGemMat);
 
-  mesh.add(
-    claspBezel,
-    claspLeafL,
-    claspLeafR,
-    claspGem,
-    collarCord,
-    pinL,
-    pinR,
-    pinGemL,
-    pinGemR
-  );
+  mesh.add(broochMetalMesh, broochGemsMesh);
 
   return {
     mesh,
@@ -459,13 +513,9 @@ export function createMossSilkCapeMesh(mats: MaterialBank): CapeRenderObject {
     dispose: () => {
       geometry.dispose();
       material.dispose();
-      claspBezelGeo.dispose();
-      claspCrestGeo.dispose();
-      claspGemGeo.dispose();
+      broochMetalGeo.dispose();
+      broochGemsGeo.dispose();
       claspGemMat.dispose();
-      collarCordGeo.dispose();
-      shoulderPinGeo.dispose();
-      pinGemGeo.dispose();
     },
   };
 }

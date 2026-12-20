@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sliders, Volume2, Gamepad2, RotateCcw, X } from 'lucide-react';
 import {
   getActionLabel,
@@ -30,6 +30,15 @@ import { MusicControls } from './MusicControls';
 
 type SettingsTab = 'graphics' | 'audio' | 'controls';
 
+const GRAPHICS_LEVELS: readonly GraphicsQuality[] = ['low', 'balanced', 'high', 'cinematic'];
+const DIFFICULTY_LEVELS: readonly DifficultyLevel[] = ['zen', 'standard', 'barrel'];
+const TOUCH_MODES = ['auto', 'always', 'off'] as const;
+const GUIDE_MODE_KEYS = [
+  { id: 'off', labelKey: 'guideOff' },
+  { id: 'subtle', labelKey: 'guideSubtle' },
+  { id: 'full', labelKey: 'guideFull' },
+] as const;
+
 interface SettingsModalProps {
   t: TranslationKeys;
   settings: GameSettings;
@@ -55,6 +64,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
   const isCompactModal = useMediaQuery('(max-width: 640px), (max-height: 700px)');
   const isRu = settings.language === 'ru' || settings.language === 'uk';
   const showDesktopBindings = inputMode !== 'touch';
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const updateSettingsRef = useRef(onUpdateSettings);
+  updateSettingsRef.current = onUpdateSettings;
 
   useEffect(() => {
     setTabPage(0);
@@ -68,9 +81,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
       e.stopPropagation();
       const code = eventToBindingCode(e);
       if (code) {
-        onUpdateSettings({
-          ...settings,
-          bindings: rebindAction(settings.bindings, listeningAction, code),
+        const cur = settingsRef.current;
+        updateSettingsRef.current({
+          ...cur,
+          bindings: rebindAction(cur.bindings, listeningAction, code),
         });
         setListeningAction(null);
       }
@@ -80,9 +94,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
       e.preventDefault();
       e.stopPropagation();
       const code = `Mouse${e.button}`;
-      onUpdateSettings({
-        ...settings,
-        bindings: rebindAction(settings.bindings, listeningAction, code),
+      const cur = settingsRef.current;
+      updateSettingsRef.current({
+        ...cur,
+        bindings: rebindAction(cur.bindings, listeningAction, code),
       });
       setListeningAction(null);
     };
@@ -97,10 +112,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
       window.removeEventListener('mousedown', handleMouse, true);
       window.removeEventListener('contextmenu', handleCtx, true);
     };
-  }, [listeningAction, settings, onUpdateSettings]);
-
-  const graphicsLevels: GraphicsQuality[] = ['low', 'balanced', 'high', 'cinematic'];
-  const difficultyLevels: DifficultyLevel[] = ['zen', 'standard', 'barrel'];
+  }, [listeningAction]);
 
   const totalPagesForTab =
     activeTab === 'graphics'
@@ -117,23 +129,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
 
   const safePage = Math.min(tabPage, totalPagesForTab - 1);
 
-  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    {
-      id: 'graphics',
-      label: isRu ? 'Графика' : 'Graphics',
-      icon: <Sliders className="w-3.5 h-3.5 shrink-0" />,
-    },
-    {
-      id: 'audio',
-      label: isRu ? 'Звук' : 'Audio',
-      icon: <Volume2 className="w-3.5 h-3.5 shrink-0" />,
-    },
-    {
-      id: 'controls',
-      label: isRu ? 'Управление' : 'Controls',
-      icon: <Gamepad2 className="w-3.5 h-3.5 shrink-0" />,
-    },
-  ];
+  const tabs = useMemo<{ id: SettingsTab; label: string; icon: React.ReactNode }[]>(
+    () => [
+      {
+        id: 'graphics',
+        label: isRu ? 'Графика' : 'Graphics',
+        icon: <Sliders className="w-3.5 h-3.5 shrink-0" />,
+      },
+      {
+        id: 'audio',
+        label: isRu ? 'Звук' : 'Audio',
+        icon: <Volume2 className="w-3.5 h-3.5 shrink-0" />,
+      },
+      {
+        id: 'controls',
+        label: isRu ? 'Управление' : 'Controls',
+        icon: <Gamepad2 className="w-3.5 h-3.5 shrink-0" />,
+      },
+    ],
+    [isRu]
+  );
 
   return (
     <div
@@ -217,7 +232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
                       {t.graphicsQuality}
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {graphicsLevels.map((q) => (
+                      {GRAPHICS_LEVELS.map((q) => (
                         <button
                           key={q}
                           type="button"
@@ -239,7 +254,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
                       {t.difficulty}
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                      {difficultyLevels.map((d) => (
+                      {DIFFICULTY_LEVELS.map((d) => (
                         <button
                           key={d}
                           type="button"
@@ -261,13 +276,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
                       {t.guideModeLabel}
                     </span>
                     <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t.guideModeLabel}>
-                      {(
-                        [
-                          { id: 'off', label: t.guideOff },
-                          { id: 'subtle', label: t.guideSubtle },
-                          { id: 'full', label: t.guideFull },
-                        ] as const
-                      ).map((opt) => (
+                      {GUIDE_MODE_KEYS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
@@ -281,7 +290,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
                               : 'bg-black/50 text-emerald-100 border-[#c2a35a]/25 hover:bg-[#c2a35a]/15'
                           }`}
                         >
-                          {opt.label}
+                          {t[opt.labelKey]}
                         </button>
                       ))}
                     </div>
@@ -471,7 +480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(({
                       {t.touchControls}
                     </span>
                     <div className="grid grid-cols-3 gap-1.5">
-                      {(['auto', 'always', 'off'] as const).map((mode) => (
+                      {TOUCH_MODES.map((mode) => (
                         <button
                           key={mode}
                           type="button"

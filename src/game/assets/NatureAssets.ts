@@ -20,7 +20,7 @@ function toNonIndexedPart(raw: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 // Step 1: Stones — stratified angular mineral geometry with multi-octave ridge facets & slate-to-moss vertexColors
-export function createRockGeometry(): THREE.BufferGeometry {
+function createRockGeometry(): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(0.72, 24, 18);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
@@ -57,7 +57,7 @@ export function createRockGeometry(): THREE.BufferGeometry {
 }
 
 // Step 1: Grass blades with UVs, 7 arched volumetric blades, and vertex color gradient
-export function createVolumetricGrassTuftGeometry(): THREE.BufferGeometry {
+function createVolumetricGrassTuftGeometry(): THREE.BufferGeometry {
   const blades: THREE.BufferGeometry[] = [];
   const baseCol = new THREE.Color(0x1b543a);
   const midCol = new THREE.Color(0x329c6d);
@@ -104,7 +104,7 @@ export function createVolumetricGrassTuftGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-export function createTwistedBranchGeometry(): THREE.BufferGeometry {
+function createTwistedBranchGeometry(): THREE.BufferGeometry {
   const mainCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-1.3, 0.04, -0.25),
     new THREE.Vector3(-0.45, 0.22, 0.18),
@@ -124,7 +124,7 @@ export function createTwistedBranchGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-export function createFallenLeafGeometry(): THREE.BufferGeometry {
+function createFallenLeafGeometry(): THREE.BufferGeometry {
   const blade = new THREE.PlaneGeometry(0.75, 1.15, 2, 4);
   blade.rotateX(-Math.PI / 2);
   const pos = blade.attributes.position;
@@ -151,7 +151,7 @@ export function createFallenLeafGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-export function createFracturedBarkSplinterGeometry(): THREE.BufferGeometry {
+function createFracturedBarkSplinterGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BoxGeometry(0.14, 0.055, 1.05, 3, 2, 7);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
@@ -269,20 +269,108 @@ let cachedBarkSplinterTemplate: THREE.BufferGeometry | null = null;
 let cachedMossPatchTemplate: THREE.BufferGeometry | null = null;
 let cachedDewBeadTemplate: THREE.BufferGeometry | null = null;
 let cachedQuartzTemplate: THREE.BufferGeometry | null = null;
+let cachedMicroMushroomTemplate: THREE.BufferGeometry | null = null;
+let cachedPineNeedleTemplate: THREE.BufferGeometry | null = null;
+let cachedSporophyteTemplates: {
+  stalkHigh: THREE.BufferGeometry;
+  stalkMid: THREE.BufferGeometry;
+  stalkFar: THREE.BufferGeometry;
+  capHigh: THREE.BufferGeometry;
+  capUrnRim: THREE.BufferGeometry;
+  capMid: THREE.BufferGeometry;
+  capFar: THREE.BufferGeometry;
+  mergedPetalsGeo: THREE.BufferGeometry;
+} | null = null;
+let cachedFernTemplates: {
+  mergedFrondHighGeo: THREE.BufferGeometry;
+  mergedFrondMidGeo: THREE.BufferGeometry;
+  cupGeo: THREE.BufferGeometry;
+  lowCanopyGeo: THREE.BufferGeometry;
+} | null = null;
+
+export function disposeNatureAssetCaches(): void {
+  const singles = [
+    cachedRockTemplate,
+    cachedGrassTuftTemplate,
+    cachedTwistedBranchTemplate,
+    cachedFallenLeafTemplate,
+    cachedBarkSplinterTemplate,
+    cachedMossPatchTemplate,
+    cachedDewBeadTemplate,
+    cachedQuartzTemplate,
+    cachedMicroMushroomTemplate,
+    cachedPineNeedleTemplate,
+  ];
+  for (let i = 0; i < singles.length; i++) {
+    singles[i]?.dispose();
+  }
+  cachedRockTemplate = null;
+  cachedGrassTuftTemplate = null;
+  cachedTwistedBranchTemplate = null;
+  cachedFallenLeafTemplate = null;
+  cachedBarkSplinterTemplate = null;
+  cachedMossPatchTemplate = null;
+  cachedDewBeadTemplate = null;
+  cachedQuartzTemplate = null;
+  cachedMicroMushroomTemplate = null;
+  cachedPineNeedleTemplate = null;
+
+  if (cachedSporophyteTemplates) {
+    cachedSporophyteTemplates.stalkHigh.dispose();
+    cachedSporophyteTemplates.stalkMid.dispose();
+    cachedSporophyteTemplates.stalkFar.dispose();
+    cachedSporophyteTemplates.capHigh.dispose();
+    cachedSporophyteTemplates.capUrnRim.dispose();
+    cachedSporophyteTemplates.capMid.dispose();
+    cachedSporophyteTemplates.capFar.dispose();
+    cachedSporophyteTemplates.mergedPetalsGeo.dispose();
+    cachedSporophyteTemplates = null;
+  }
+  if (cachedFernTemplates) {
+    cachedFernTemplates.mergedFrondHighGeo.dispose();
+    cachedFernTemplates.mergedFrondMidGeo.dispose();
+    cachedFernTemplates.cupGeo.dispose();
+    cachedFernTemplates.lowCanopyGeo.dispose();
+    cachedFernTemplates = null;
+  }
+}
 
 function cloneCachedMossPatchGeometry(): THREE.BufferGeometry {
   if (!cachedMossPatchTemplate) {
-    const geo = new THREE.PlaneGeometry(2.5, 2.5, 2, 2);
-    geo.rotateX(-Math.PI / 2);
-    const mpPos = geo.attributes.position;
+    const parts: THREE.BufferGeometry[] = [];
+    // Sculpted primary pillow cushion with organic micro-tuft ridges and seamless rim taper
+    const mainPad = toNonIndexedPart(new THREE.PlaneGeometry(2.55, 2.55, 6, 6));
+    mainPad.rotateX(-Math.PI / 2);
+    const mpPos = mainPad.attributes.position;
     for (let i = 0; i < mpPos.count; i++) {
       const x = mpPos.getX(i);
       const z = mpPos.getZ(i);
       const r = Math.sqrt(x * x + z * z);
-      mpPos.setY(i, Math.max(0, 0.12 - r * 0.07));
+      const edgeT = Math.max(0, 1 - r / 1.32);
+      const hump = edgeT * edgeT * (0.21 + 0.055 * Math.sin(x * 3.8 + z * 2.9));
+      mpPos.setY(i, Math.max(0, hump));
     }
-    geo.computeVertexNormals();
-    cachedMossPatchTemplate = geo;
+    mainPad.computeVertexNormals();
+    parts.push(mainPad);
+
+    // Three offset volumetric secondary moss hummock lobes for rich layered ground silhouette
+    const lobeOffsets: ReadonlyArray<readonly [number, number, number, number]> = [
+      [-0.58, -0.34, 0.44, 0.14],
+      [0.54, -0.28, 0.39, 0.12],
+      [0.12, 0.56, 0.42, 0.13],
+    ];
+    for (let l = 0; l < lobeOffsets.length; l++) {
+      const [lx, lz, lRad, lHeight] = lobeOffsets[l];
+      const lobe = toNonIndexedPart(new THREE.SphereGeometry(lRad, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.52));
+      lobe.scale(1.12, lHeight / lRad, 0.96);
+      lobe.translate(lx, 0.015, lz);
+      lobe.computeVertexNormals();
+      parts.push(lobe);
+    }
+
+    const merged = mergeGeometries(parts, false);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    cachedMossPatchTemplate = merged;
   }
   return cachedMossPatchTemplate.clone();
 }
@@ -376,6 +464,8 @@ export function buildNatureField(params: {
     if (mossInst.instanceColor) mossInst.instanceColor.needsUpdate = true;
     mossInst.computeBoundingSphere();
     mossInst.receiveShadow = true;
+    mossInst.updateMatrix();
+    mossInst.matrixAutoUpdate = false;
     disposables.push(mossInst);
     group.add(mossInst);
   }
@@ -577,34 +667,55 @@ export function buildNatureField(params: {
     chapter === 11 ||
     chapter === 14
   ) {
-    const stalkCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.08, 2.2, 0.04),
-      new THREE.Vector3(0.28, 4.8, -0.05),
-      new THREE.Vector3(0.36, 6.4, 0),
-    ]);
-    const stalkHigh = new THREE.TubeGeometry(stalkCurve, 14, 0.13, 8, false);
-    const stalkMid = new THREE.CylinderGeometry(0.11, 0.19, 6.5, 6);
-    const stalkFar = new THREE.CylinderGeometry(0.08, 0.14, 6.4, 4);
-    const capHigh = new THREE.SphereGeometry(0.62, 16, 12);
-    const capUrnRim = new THREE.TorusGeometry(0.42, 0.075, 8, 18);
-    capUrnRim.rotateX(Math.PI / 2);
-    const capMid = new THREE.SphereGeometry(0.62, 8, 6);
-    const capFar = new THREE.OctahedronGeometry(0.62, 0);
-    const petalGeo = new THREE.PlaneGeometry(0.78, 1.15, 2, 2);
-    petalGeo.translate(0, 0.55, 0);
-    const petalParts: THREE.BufferGeometry[] = [];
-    for (let p = 0; p < 5; p++) {
-      const ang = (p / 5) * Math.PI * 2;
-      const part = toNonIndexedPart(petalGeo.clone());
-      part.rotateX(0.75);
-      part.rotateY(ang);
-      part.translate(Math.cos(ang) * 0.25, 0.12, Math.sin(ang) * 0.25);
-      petalParts.push(part);
+    if (!cachedSporophyteTemplates) {
+      const stalkCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0.08, 2.2, 0.04),
+        new THREE.Vector3(0.28, 4.8, -0.05),
+        new THREE.Vector3(0.36, 6.4, 0),
+      ]);
+      const stalkHigh = new THREE.TubeGeometry(stalkCurve, 14, 0.13, 8, false);
+      const stalkMid = new THREE.CylinderGeometry(0.11, 0.19, 6.5, 6);
+      const stalkFar = new THREE.CylinderGeometry(0.08, 0.14, 6.4, 4);
+      const capHigh = new THREE.SphereGeometry(0.62, 16, 12);
+      const capUrnRim = new THREE.TorusGeometry(0.42, 0.075, 8, 18);
+      capUrnRim.rotateX(Math.PI / 2);
+      const capMid = new THREE.SphereGeometry(0.62, 8, 6);
+      const capFar = new THREE.OctahedronGeometry(0.62, 0);
+      const petalGeo = new THREE.PlaneGeometry(0.78, 1.15, 2, 2);
+      petalGeo.translate(0, 0.55, 0);
+      const petalParts: THREE.BufferGeometry[] = [];
+      for (let p = 0; p < 5; p++) {
+        const ang = (p / 5) * Math.PI * 2;
+        const part = toNonIndexedPart(petalGeo.clone());
+        part.rotateX(0.75);
+        part.rotateY(ang);
+        part.translate(Math.cos(ang) * 0.25, 0.12, Math.sin(ang) * 0.25);
+        petalParts.push(part);
+      }
+      petalGeo.dispose();
+      const mergedPetalsGeo = mergeGeometries(petalParts, false);
+      for (let i = 0; i < petalParts.length; i++) petalParts[i].dispose();
+      cachedSporophyteTemplates = {
+        stalkHigh,
+        stalkMid,
+        stalkFar,
+        capHigh,
+        capUrnRim,
+        capMid,
+        capFar,
+        mergedPetalsGeo,
+      };
     }
-    petalGeo.dispose();
-    const mergedPetalsGeo = mergeGeometries(petalParts, false);
-    for (let i = 0; i < petalParts.length; i++) petalParts[i].dispose();
+
+    const stalkHigh = cachedSporophyteTemplates.stalkHigh.clone();
+    const stalkMid = cachedSporophyteTemplates.stalkMid.clone();
+    const stalkFar = cachedSporophyteTemplates.stalkFar.clone();
+    const capHigh = cachedSporophyteTemplates.capHigh.clone();
+    const capUrnRim = cachedSporophyteTemplates.capUrnRim.clone();
+    const capMid = cachedSporophyteTemplates.capMid.clone();
+    const capFar = cachedSporophyteTemplates.capFar.clone();
+    const mergedPetalsGeo = cachedSporophyteTemplates.mergedPetalsGeo.clone();
 
     const isCyanBiome = chapter === 2 || chapter === 3 || chapter === 7 || chapter === 8;
     const isAutumnBiome = chapter === 11;
@@ -685,21 +796,25 @@ export function buildNatureField(params: {
       (chapter === 7 || chapter === 8 ? 140 : chapter === 1 || chapter === 6 ? 96 : 54) * densityScale
     );
     if (microCount > 0) {
-      const mCapProfile = [
-        new THREE.Vector2(0.0, 0.24),
-        new THREE.Vector2(0.11, 0.22),
-        new THREE.Vector2(0.18, 0.12),
-        new THREE.Vector2(0.16, 0.08),
-        new THREE.Vector2(0.03, 0.10),
-      ];
-      const mCap = new THREE.LatheGeometry(mCapProfile, 12);
-      const mStem = new THREE.CylinderGeometry(0.025, 0.038, 0.24, 6);
-      mStem.translate(0, 0.12, 0);
-      mCap.translate(0, 0.15, 0);
-      const microGeo = mergeGeometries([mStem, mCap]);
-      mStem.dispose();
-      mCap.dispose();
-      microGeo.computeVertexNormals();
+      if (!cachedMicroMushroomTemplate) {
+        const mCapProfile = [
+          new THREE.Vector2(0.0, 0.24),
+          new THREE.Vector2(0.11, 0.22),
+          new THREE.Vector2(0.18, 0.12),
+          new THREE.Vector2(0.16, 0.08),
+          new THREE.Vector2(0.03, 0.10),
+        ];
+        const mCap = new THREE.LatheGeometry(mCapProfile, 12);
+        const mStem = new THREE.CylinderGeometry(0.025, 0.038, 0.24, 6);
+        mStem.translate(0, 0.12, 0);
+        mCap.translate(0, 0.15, 0);
+        const rawMicro = mergeGeometries([mStem, mCap]);
+        mStem.dispose();
+        mCap.dispose();
+        rawMicro.computeVertexNormals();
+        cachedMicroMushroomTemplate = rawMicro;
+      }
+      const microGeo = cachedMicroMushroomTemplate.clone();
 
       const microMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -752,20 +867,23 @@ export function buildNatureField(params: {
   // 8) Biome-Authentic Instanced Micro-World Details (Pine needles, Canine Fur, Bread Crumbs, Frost Shards)
   if (chapter === 1 || chapter === 6 || chapter === 11) {
     const needleCount = Math.floor(72 * densityScale);
-    const n1 = new THREE.CylinderGeometry(0.026, 0.048, 2.75, 5);
-    n1.rotateZ(Math.PI / 2);
-    n1.rotateY(0.11);
-    n1.translate(0.12, 0, 0.14);
-    const n2 = new THREE.CylinderGeometry(0.026, 0.048, 2.75, 5);
-    n2.rotateZ(Math.PI / 2);
-    n2.rotateY(-0.11);
-    n2.translate(0.12, 0, -0.14);
-    const sheath = new THREE.CylinderGeometry(0.078, 0.092, 0.36, 6);
-    sheath.rotateZ(Math.PI / 2);
-    sheath.translate(-1.26, 0, 0);
-    const needleParts = [toNonIndexedPart(n1), toNonIndexedPart(n2), toNonIndexedPart(sheath)];
-    const needleGeo = mergeGeometries(needleParts, false);
-    for (let k = 0; k < needleParts.length; k++) needleParts[k].dispose();
+    if (!cachedPineNeedleTemplate) {
+      const n1 = new THREE.CylinderGeometry(0.026, 0.048, 2.75, 5);
+      n1.rotateZ(Math.PI / 2);
+      n1.rotateY(0.11);
+      n1.translate(0.12, 0, 0.14);
+      const n2 = new THREE.CylinderGeometry(0.026, 0.048, 2.75, 5);
+      n2.rotateZ(Math.PI / 2);
+      n2.rotateY(-0.11);
+      n2.translate(0.12, 0, -0.14);
+      const sheath = new THREE.CylinderGeometry(0.078, 0.092, 0.36, 6);
+      sheath.rotateZ(Math.PI / 2);
+      sheath.translate(-1.26, 0, 0);
+      const needleParts = [toNonIndexedPart(n1), toNonIndexedPart(n2), toNonIndexedPart(sheath)];
+      cachedPineNeedleTemplate = mergeGeometries(needleParts, false);
+      for (let k = 0; k < needleParts.length; k++) needleParts[k].dispose();
+    }
+    const needleGeo = cachedPineNeedleTemplate.clone();
     const needleMat = new THREE.MeshStandardMaterial({
       color: chapter === 11 ? 0x9a3412 : chapter === 6 ? 0x6b7038 : 0x7c532d,
       roughness: 0.72,
@@ -1012,57 +1130,70 @@ export function buildNatureField(params: {
 
   // 10) 3-Tier THREE.LOD Micro-Fern & Cupped Lichen Canopy (high < 12, mid 12..24, low > 24)
   if (chapter === 1 || chapter === 3 || chapter === 6 || chapter === 11 || chapter === 14) {
-    const frondCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.45, 1.35, 0),
-      new THREE.Vector3(1.15, 2.05, 0),
-      new THREE.Vector3(1.75, 1.72, 0),
-    ]);
-    const frondParts: THREE.BufferGeometry[] = [
-      toNonIndexedPart(new THREE.TubeGeometry(frondCurve, 10, 0.085, 6, false)),
-    ];
-    for (let pi = 0; pi < 3; pi++) {
-      const t = 0.36 + pi * 0.24;
-      const pt = frondCurve.getPoint(t);
-      const len = 0.56 - pi * 0.12;
-      for (const side of [-1, 1]) {
-        const pinna = new THREE.ConeGeometry(0.095, len, 4);
-        pinna.scale(0.32, 1, 1);
-        pinna.rotateX(side * 1.18);
-        pinna.rotateZ(-0.22);
-        pinna.translate(pt.x, pt.y, pt.z + side * len * 0.44);
-        frondParts.push(toNonIndexedPart(pinna));
+    if (!cachedFernTemplates) {
+      const frondCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0.45, 1.35, 0),
+        new THREE.Vector3(1.15, 2.05, 0),
+        new THREE.Vector3(1.75, 1.72, 0),
+      ]);
+      const frondParts: THREE.BufferGeometry[] = [
+        toNonIndexedPart(new THREE.TubeGeometry(frondCurve, 10, 0.085, 6, false)),
+      ];
+      for (let pi = 0; pi < 3; pi++) {
+        const t = 0.36 + pi * 0.24;
+        const pt = frondCurve.getPoint(t);
+        const len = 0.56 - pi * 0.12;
+        for (const side of [-1, 1]) {
+          const pinna = new THREE.ConeGeometry(0.095, len, 4);
+          pinna.scale(0.32, 1, 1);
+          pinna.rotateX(side * 1.18);
+          pinna.rotateZ(-0.22);
+          pinna.translate(pt.x, pt.y, pt.z + side * len * 0.44);
+          frondParts.push(toNonIndexedPart(pinna));
+        }
       }
-    }
-    const frondHigh = mergeGeometries(frondParts, false);
-    for (let i = 0; i < frondParts.length; i++) frondParts[i].dispose();
-    const frondMid = new THREE.ConeGeometry(0.11, 2.1, 5);
-    frondMid.rotateZ(-0.62);
-    frondMid.translate(0.75, 0.95, 0);
+      const frondHigh = mergeGeometries(frondParts, false);
+      for (let i = 0; i < frondParts.length; i++) frondParts[i].dispose();
+      const frondMid = new THREE.ConeGeometry(0.11, 2.1, 5);
+      frondMid.rotateZ(-0.62);
+      frondMid.translate(0.75, 0.95, 0);
 
-    const highRosetteParts: THREE.BufferGeometry[] = [];
-    for (let a = 0; a < 6; a++) {
-      const part = toNonIndexedPart(frondHigh.clone());
-      part.rotateY((a / 6) * Math.PI * 2);
-      highRosetteParts.push(part);
-    }
-    frondHigh.dispose();
-    const mergedFrondHighGeo = mergeGeometries(highRosetteParts, false);
-    for (let i = 0; i < highRosetteParts.length; i++) highRosetteParts[i].dispose();
+      const highRosetteParts: THREE.BufferGeometry[] = [];
+      for (let a = 0; a < 6; a++) {
+        const part = toNonIndexedPart(frondHigh.clone());
+        part.rotateY((a / 6) * Math.PI * 2);
+        highRosetteParts.push(part);
+      }
+      frondHigh.dispose();
+      const mergedFrondHighGeo = mergeGeometries(highRosetteParts, false);
+      for (let i = 0; i < highRosetteParts.length; i++) highRosetteParts[i].dispose();
 
-    const midRosetteParts: THREE.BufferGeometry[] = [];
-    for (let a = 0; a < 3; a++) {
-      const part = toNonIndexedPart(frondMid.clone());
-      part.rotateY((a / 3) * Math.PI * 2);
-      midRosetteParts.push(part);
-    }
-    frondMid.dispose();
-    const mergedFrondMidGeo = mergeGeometries(midRosetteParts, false);
-    for (let i = 0; i < midRosetteParts.length; i++) midRosetteParts[i].dispose();
+      const midRosetteParts: THREE.BufferGeometry[] = [];
+      for (let a = 0; a < 3; a++) {
+        const part = toNonIndexedPart(frondMid.clone());
+        part.rotateY((a / 3) * Math.PI * 2);
+        midRosetteParts.push(part);
+      }
+      frondMid.dispose();
+      const mergedFrondMidGeo = mergeGeometries(midRosetteParts, false);
+      for (let i = 0; i < midRosetteParts.length; i++) midRosetteParts[i].dispose();
 
-    const cupGeo = new THREE.CylinderGeometry(0.32, 0.12, 0.36, 10, 1, true);
-    const lowCanopyGeo = new THREE.ConeGeometry(1.35, 2.2, 6);
-    lowCanopyGeo.translate(0, 1.1, 0);
+      const cupGeo = new THREE.CylinderGeometry(0.32, 0.12, 0.36, 10, 1, true);
+      const lowCanopyGeo = new THREE.ConeGeometry(1.35, 2.2, 6);
+      lowCanopyGeo.translate(0, 1.1, 0);
+      cachedFernTemplates = {
+        mergedFrondHighGeo,
+        mergedFrondMidGeo,
+        cupGeo,
+        lowCanopyGeo,
+      };
+    }
+
+    const mergedFrondHighGeo = cachedFernTemplates.mergedFrondHighGeo.clone();
+    const mergedFrondMidGeo = cachedFernTemplates.mergedFrondMidGeo.clone();
+    const cupGeo = cachedFernTemplates.cupGeo.clone();
+    const lowCanopyGeo = cachedFernTemplates.lowCanopyGeo.clone();
 
     const fernMat = new THREE.MeshStandardMaterial({
       color: chapter === 3 ? 0x1d6a64 : 0x266b46,

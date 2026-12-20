@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { getChapterTitle, pickText, TranslationKeys } from '../i18n/translations';
 import { DIARY_TEXTS } from '../data/chaptersData';
 import { paginateList } from '../game/gameLogic';
 import { ChapterId, GameSaveState, LanguageCode } from '../game/types';
 import { FullscreenButton } from './FullscreenButton';
 import { ModalPager } from './ModalPager';
+
+const CHAPTER_ACTS: readonly { labelRu: string; labelEn: string; chapters: readonly ChapterId[] }[] = [
+  { labelRu: 'Акт I · К оранжерее (1–6)', labelEn: 'Act I · Greenhouse Odyssey (1–6)', chapters: [1, 2, 3, 4, 5, 6] },
+  { labelRu: 'Акт II · Подпочва и мицелий (7–8)', labelEn: 'Act II · Root Cavern & Mycelium (7–8)', chapters: [7, 8] },
+  { labelRu: 'Акт III · Стеклянный купол (9–10)', labelEn: 'Act III · Conservatory Roof (9–10)', chapters: [9, 10] },
+  { labelRu: 'Акт IV · Четыре сезона сада (11–12)', labelEn: 'Act IV · Four Seasons (11–12)', chapters: [11, 12] },
+  { labelRu: 'Акт V · Кухня II и Три Солнца (13–14)', labelEn: 'Act V · Kitchen II & Three Suns (13–14)', chapters: [13, 14] },
+];
 
 interface PauseVictoryModalProps {
   mode: 'paused' | 'gameover';
@@ -18,6 +26,7 @@ interface PauseVictoryModalProps {
   onReturnToMenu: () => void;
   onStartNgPlus: (mode: 'bubble' | 'barrel') => void;
   onOpenDen?: () => void;
+  onToggleGuideMode?: () => void;
 }
 
 export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
@@ -32,13 +41,24 @@ export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
   onReturnToMenu,
   onStartNgPlus,
   onOpenDen,
+  onToggleGuideMode,
 }) => {
   const [diaryPage, setDiaryPage] = useState(0);
 
   const isRu = lang === 'ru' || lang === 'uk';
+  const pagedDiary = useMemo(
+    () => paginateList(saveState.diary, 2, diaryPage),
+    [saveState.diary, diaryPage]
+  );
+
+  const handleStartBubble = useCallback(() => onStartNgPlus('bubble'), [onStartNgPlus]);
+  const handleStartBarrel = useCallback(() => onStartNgPlus('barrel'), [onStartNgPlus]);
+  const handleChapterChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => onSelectChapter(Number(e.target.value) as ChapterId),
+    [onSelectChapter]
+  );
 
   if (mode === 'gameover') {
-    const pagedDiary = paginateList(saveState.diary, 2, diaryPage);
     const isGrandFinale = saveState.chapter >= 14 || saveState.dayCount >= 742;
     const victoryHeading = isGrandFinale
       ? isRu
@@ -116,14 +136,14 @@ export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
             <button
               type="button"
               data-start="true"
-              onClick={() => onStartNgPlus('bubble')}
+              onClick={handleStartBubble}
               className="w-full h-10 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-[#041418] font-semibold text-xs cursor-pointer"
             >
               {t.playAsBubble}
             </button>
             <button
               type="button"
-              onClick={() => onStartNgPlus('barrel')}
+              onClick={handleStartBarrel}
               className="w-full h-10 rounded-lg bg-[#c2a35a] hover:bg-[#d8b96f] text-[#120e05] font-semibold text-xs cursor-pointer"
             >
               {t.playBarrelMode}
@@ -140,14 +160,6 @@ export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
       </div>
     );
   }
-
-  const chapterActs: { label: string; chapters: ChapterId[] }[] = [
-    { label: isRu ? 'Акт I · К оранжерее (1–6)' : 'Act I · Greenhouse Odyssey (1–6)', chapters: [1, 2, 3, 4, 5, 6] },
-    { label: isRu ? 'Акт II · Подпочва и мицелий (7–8)' : 'Act II · Root Cavern & Mycelium (7–8)', chapters: [7, 8] },
-    { label: isRu ? 'Акт III · Стеклянный купол (9–10)' : 'Act III · Conservatory Roof (9–10)', chapters: [9, 10] },
-    { label: isRu ? 'Акт IV · Четыре сезона сада (11–12)' : 'Act IV · Four Seasons (11–12)', chapters: [11, 12] },
-    { label: isRu ? 'Акт V · Кухня II и Три Солнца (13–14)' : 'Act V · Kitchen II & Three Suns (13–14)', chapters: [13, 14] },
-  ];
 
   return (
     <div
@@ -184,6 +196,21 @@ export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
           >
             {t.settings}
           </button>
+          {onToggleGuideMode && (
+            <button
+              type="button"
+              data-testid="pause-btn-guide"
+              onClick={onToggleGuideMode}
+              aria-pressed={(saveState.guideMode ?? 'full') !== 'off'}
+              className={`col-span-2 h-10 rounded-lg border font-semibold text-xs cursor-pointer transition-colors ${
+                (saveState.guideMode ?? 'full') !== 'off'
+                  ? 'bg-cyan-400/15 hover:bg-cyan-400/25 border-cyan-300/50 text-cyan-100'
+                  : 'bg-black/55 hover:bg-[#c2a35a]/15 border-[#c2a35a]/30 text-emerald-100/75'
+              }`}
+            >
+              {(saveState.guideMode ?? 'full') !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+            </button>
+          )}
           {onOpenDen && (
             <button
               type="button"
@@ -209,18 +236,21 @@ export const PauseVictoryModal: React.FC<PauseVictoryModalProps> = React.memo(({
           <select
             id="pause-chapter-select"
             value={saveState.chapter}
-            onChange={(e) => onSelectChapter(Number(e.target.value) as ChapterId)}
+            onChange={handleChapterChange}
             className="flex-1 min-w-0 h-9 px-2 rounded-lg bg-black/60 border border-[#c2a35a]/30 text-xs text-emerald-50 cursor-pointer"
           >
-            {chapterActs.map((act) => (
-              <optgroup key={act.label} label={act.label} className="bg-[#09130f] text-[#e8d5a3]">
-                {act.chapters.map((ch) => (
-                  <option key={ch} value={ch} className="bg-[#0d1914] text-emerald-50">
-                    {getChapterTitle(t, ch)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            {CHAPTER_ACTS.map((act) => {
+              const label = isRu ? act.labelRu : act.labelEn;
+              return (
+                <optgroup key={label} label={label} className="bg-[#09130f] text-[#e8d5a3]">
+                  {act.chapters.map((ch) => (
+                    <option key={ch} value={ch} className="bg-[#0d1914] text-emerald-50">
+                      {getChapterTitle(t, ch)}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
       </div>

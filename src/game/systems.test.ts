@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { textureAssetCache } from './textureCache';
 import {
+  buildObjectiveChecklist,
   computeGuideMarker,
   computeTikhonFaceExpression,
   computeTikhonGaitAndPose,
@@ -12,10 +13,12 @@ import {
   createInitialSaveState,
   createTikhonFaceExpressionBuffer,
   createTikhonGaitPoseBuffer,
+  getGuideStepAdvice,
   paginateDialogueText,
   paginateList,
   selectWaypointTarget,
 } from './gameLogic';
+import type { ChapterId } from './types';
 import {
   createVerletCapeState,
   DEFAULT_CAPE_CONFIG,
@@ -27,8 +30,10 @@ import { activePhotoChallenges, submitPhoto } from './photoChallenges';
 import {
   clampFloatingWindowPosition,
   clampPanTarget,
+  computeCameraFloorClearanceY,
   computeCameraRelativeMove,
   computeCursorSteerDirection,
+  computeDynamicFovTarget,
   isShortClick,
   writeInstanceTRS,
   writeInstanceZRotTRS,
@@ -49,6 +54,7 @@ import {
 import {
   createTactileFxSampleBuffer,
   createTactileFxState,
+  stepSquashSpring,
   stepTactileFx,
   triggerCameraShake,
   triggerFovKick,
@@ -682,8 +688,262 @@ test('isShortClick and computeCameraRelativeMove handle squared diagonal bounds 
   assert.equal(fallbackMove.worldZ, -1);
 });
 
+test('Verlet cape creation invariants and stepVerletCape remain finite under NaN wind/force inputs', () => {
+  const cape = createVerletCapeState();
+  assert.ok(cape.restDx > 0 && cape.restDz > 0 && cape.restDiag > cape.restDx);
 
+  for (let i = 0; i < 6; i++) {
+    stepVerletCape(cape, {
+      dt: Number.NaN,
+      time: Number.NaN,
+      speed: Number.NaN,
+      turnRate: Number.POSITIVE_INFINITY,
+      velY: Number.NaN,
+      isGrounded: false,
+      wetness: Number.NaN,
+      windX: Number.NaN,
+      windZ: Number.NaN,
+      glideWeight: Number.NaN,
+      swimWeight: Number.NaN,
+      flourishWeight: Number.NaN,
+      sprayWeight: Number.NaN,
+    });
+  }
 
+  for (let i = 0; i < cape.pos.length; i++) {
+    assert.ok(Number.isFinite(cape.pos[i]), `cape.pos[${i}] must remain finite`);
+  }
+});
 
+test('computeCursorSteerDirection handles finite hit vectors and zero-length fallback cleanly', () => {
+  const out = { worldX: 0, worldZ: 0 };
+  const hitDir = computeCursorSteerDirection(3, 4, 0, 0, 0, -1, out);
+  assert.strictEqual(hitDir, out);
+  assert.ok(Math.abs(hitDir.worldX - 0.6) < 1e-6);
+  assert.ok(Math.abs(hitDir.worldZ - 0.8) < 1e-6);
 
+  const zeroDir = computeCursorSteerDirection(null, null, 0, 0, 0, -1, out);
+  assert.strictEqual(zeroDir, out);
+  assert.equal(zeroDir.worldX, 0);
+  assert.equal(zeroDir.worldZ, 0);
+});
 
+test('Pass 2 biomechanics: comHeave, pelvisPitchLag, headRoll counter-bank, S-curve dorsalSway, and 7-leg limp compensation', () => {
+  const turnRun = computeTikhonGaitAndPose({
+    time: 2.3,
+    distanceTraveled: 4.1,
+    speed: 4.5,
+    turnRate: 2.8,
+    isGrounded: true,
+    isTun: false,
+    legsCount: 8,
+  });
+  assert.ok(Number.isFinite(turnRun.comHeave) && Math.abs(turnRun.comHeave) > 0.005);
+  assert.ok(Number.isFinite(turnRun.pelvisPitchLag) && Math.abs(turnRun.pelvisPitchLag) > 0.005);
+  assert.ok(
+    turnRun.bodyRoll * turnRun.headRoll < 0,
+    'headRoll should counter-bank against bodyRoll for horizon stabilization'
+  );
+  assert.ok(turnRun.dorsalSway.some((v) => Math.abs(v) > 0.005));
+
+  const sevenLeg = computeTikhonGaitAndPose({
+    time: 2.3,
+    distanceTraveled: 4.1,
+    speed: 4.5,
+    turnRate: 0,
+    isGrounded: true,
+    isTun: false,
+    legsCount: 7,
+  });
+  const eightLeg = computeTikhonGaitAndPose({
+    time: 2.3,
+    distanceTraveled: 4.1,
+    speed: 4.5,
+    turnRate: 0,
+    isGrounded: true,
+    isTun: false,
+    legsCount: 8,
+  });
+  assert.ok(sevenLeg.bodyRoll < eightLeg.bodyRoll, 'missing 3rd left leg biases lateral weight transfer');
+  assert.ok(
+    Math.abs(sevenLeg.legFrames[0].hipSwing) > Math.abs(eightLeg.legFrames[0].hipSwing),
+    'neighboring foreleg compensates stride when 3rd leg is missing'
+  );
+});
+
+test('Pass 3 tactile spring & food reaching: stepSquashSpring rebounds elastically and nearFood extends foreclaws', () => {
+  const spring = { value: 0.78, velocity: -3.2 };
+  let maxRebound = spring.value;
+  for (let i = 0; i < 45; i++) {
+    const val = stepSquashSpring(spring, 1.0, 0.016, 220, 17);
+    if (val > maxRebound) maxRebound = val;
+  }
+  assert.ok(maxRebound > 1.01, 'elastic landing squash should rebound past 1.0 before settling');
+  assert.ok(Math.abs(spring.value - 1.0) < 0.04, 'spring should settle cleanly toward 1.0');
+
+  const approachFood = computeTikhonGaitAndPose({
+    time: 0.35,
+    distanceTraveled: 0.5,
+    speed: 0.65,
+    isGrounded: true,
+    isTun: false,
+    nearFood: true,
+  });
+  const idleNoFood = computeTikhonGaitAndPose({
+    time: 0.35,
+    distanceTraveled: 0.5,
+    speed: 0.65,
+    isGrounded: true,
+    isTun: false,
+    nearFood: false,
+  });
+  assert.ok(Math.abs(approachFood.legFrames[0].foreProbe) > Math.abs(idleNoFood.legFrames[0].foreProbe));
+});
+
+test('Pass 4 texture caching & Verlet cape wetness: getOrCreateCanvasTexture memoizes textures and soaked cape hangs heavier', () => {
+  textureAssetCache.clearRuntimeCaches();
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const fakeCtx = {
+    fillStyle: '',
+    scale: () => {},
+    fillRect: () => {},
+    drawImage: () => {},
+  };
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => fakeCtx,
+    }),
+  };
+  try {
+    let calls = 0;
+    const producer = (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, size: number) => {
+      calls += 1;
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(0, 0, size, size);
+    };
+    const texA = textureAssetCache.getOrCreateCanvasTexture('testLeaf', 64, 1, 2, producer, { srgb: true });
+    const texB = textureAssetCache.getOrCreateCanvasTexture('testLeaf', 64, 1, 2, producer, { srgb: true });
+    assert.strictEqual(texA, texB, 'identical texture parameters should reuse cached CanvasTexture');
+    assert.equal(calls, 1, 'producer should only execute once');
+    textureAssetCache.clearRuntimeCaches();
+    assert.equal(textureAssetCache.getCacheEntryCount(), 0);
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
+
+  const dryCape = createVerletCapeState(DEFAULT_CAPE_CONFIG);
+  const soakedCape = createVerletCapeState(DEFAULT_CAPE_CONFIG);
+  for (let i = 0; i < 36; i++) {
+    stepVerletCape(dryCape, {
+      dt: 0.016,
+      time: i * 0.016,
+      speed: 2.0,
+      turnRate: 1.5,
+      velY: 0,
+      isGrounded: true,
+      wetness: 0.05,
+      windX: 2.2,
+      windZ: -1.4,
+    });
+    stepVerletCape(soakedCape, {
+      dt: 0.016,
+      time: i * 0.016,
+      speed: 2.0,
+      turnRate: 1.5,
+      velY: 0,
+      isGrounded: true,
+      wetness: 0.98,
+      windX: 2.2,
+      windZ: -1.4,
+    });
+  }
+  const hemCenterIdx = ((dryCape.rows - 1) * dryCape.cols + 3) * 3;
+  assert.ok(
+    soakedCape.pos[hemCenterIdx + 1] < dryCape.pos[hemCenterIdx + 1],
+    'soaked moss-silk cape should hang lower under water weight than dry cape'
+  );
+});
+
+test('Pass 9 aquatic & glide aerodynamics: swim dorsal wave grows caudally and glide banks asymmetrically', () => {
+  const swimPose = computeTikhonGaitAndPose({
+    time: 1.25,
+    distanceTraveled: 4.0,
+    speed: 3.1,
+    isGrounded: true,
+    isTun: false,
+    isSwimming: true,
+  });
+  assert.ok(swimPose.swimWeight > 0.9);
+  assert.ok(
+    Math.max(Math.abs(swimPose.dorsalTwist[2]), Math.abs(swimPose.dorsalTwist[3])) > 0.04,
+    'swimming should induce active caudal dorsal twist wave'
+  );
+
+  const bankGlide = computeTikhonGaitAndPose({
+    time: 2.0,
+    distanceTraveled: 6.0,
+    speed: 3.5,
+    velY: -1.6,
+    isGrounded: false,
+    glideHolding: true,
+    turnRate: 2.8,
+    isTun: false,
+  });
+  assert.ok(bankGlide.glideWeight >= 0.76);
+  assert.notEqual(
+    bankGlide.legFrames[0].femurLift,
+    bankGlide.legFrames[1].femurLift,
+    'banking while gliding should apply asymmetric left/right aileron trim on forelimbs'
+  );
+});
+
+test('Pass 11 quest reactivity: every step across all 14 chapters resolves dedicated bilingual Guide Mode advice', () => {
+  for (let ch = 1; ch <= 14; ch++) {
+    const state = createInitialSaveState();
+    state.chapter = ch as ChapterId;
+    const items = buildObjectiveChecklist(state);
+    assert.ok(items.length >= 2, `chapter ${ch} should expose checklist objectives`);
+    for (let i = 0; i < items.length; i++) {
+      const ru = getGuideStepAdvice(state.chapter, items[i].id, true);
+      const en = getGuideStepAdvice(state.chapter, items[i].id, false);
+      assert.ok(ru.whatToDo.length > 5 && ru.whereToGo.length > 5);
+      assert.ok(en.whatToDo.length > 5 && en.whereToGo.length > 5);
+      assert.ok(!ru.whereToGo.startsWith('Следуй за светящейся тропой'), `chapter ${ch} step ${items[i].id} fell back to generic RU advice`);
+      assert.ok(!en.whereToGo.startsWith('Follow the glowing droplet'), `chapter ${ch} step ${items[i].id} fell back to generic EN advice`);
+    }
+  }
+});
+
+test('Pass 16 camera kinematics: dynamic FOV scales smoothly with speed/glide and floor clearance damps with lookahead', () => {
+  const idleFov = computeDynamicFovTarget(42, 0, false, false, false, 0);
+  const walkFov = computeDynamicFovTarget(42, 1.8, false, false, false, 0);
+  const sprintFov = computeDynamicFovTarget(42, 4.5, false, false, false, 0);
+  const glideFov = computeDynamicFovTarget(42, 4.5, false, false, true, 0);
+  const tunFov = computeDynamicFovTarget(42, 4.5, true, false, true, 0);
+  const jellyFov = computeDynamicFovTarget(42, 4.5, false, true, false, 0);
+
+  assert.equal(idleFov, 42);
+  assert.ok(walkFov > idleFov && sprintFov > walkFov, 'FOV should expand smoothly with velocity');
+  assert.ok(glideFov > sprintFov, 'gliding should add aerodynamic FOV opening');
+  assert.ok(tunFov < idleFov && jellyFov < idleFov && tunFov < jellyFov, 'tun and jelly states should tighten focus');
+  assert.equal(computeDynamicFovTarget(42, Number.NaN, false, false, false, 99), 74);
+
+  // Soft floor clearance should lift smoothly above rising terrain without clipping underground
+  const above = computeCameraFloorClearanceY(5.0, 1.0, 1.0, 0.68, 0.016);
+  assert.equal(above, 5.0, 'camera already well above terrain should stay untouched');
+
+  const gentleLift = computeCameraFloorClearanceY(1.45, 1.0, 1.0, 0.68, 0.016);
+  assert.ok(gentleLift > 1.45 && gentleLift < 1.68, 'camera should damp smoothly upward to clearance');
+
+  const crestLift = computeCameraFloorClearanceY(1.45, 1.0, 0.7, 0.68, 0.016);
+  assert.ok(crestLift > gentleLift, 'rising terrain slope should apply predictive upward lookahead');
+
+  const deepClip = computeCameraFloorClearanceY(-3.0, 2.0, 2.0, 0.68, 0.016);
+  assert.ok(deepClip >= 2.0 + 0.68 * 0.55 - 1e-6, 'hard floor must prevent underground camera clipping');
+});

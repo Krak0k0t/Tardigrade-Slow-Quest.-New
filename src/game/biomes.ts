@@ -18,6 +18,7 @@ import {
   createSusyaModel,
   NpcKind,
 } from './models';
+import { writeInstanceTRS } from './cameraMath';
 import { ChapterId, GameSaveState, GraphicsQuality, InteractableKind } from './types';
 import { buildNatureField } from './assets/NatureAssets';
 import { buildArchitectureAssets } from './assets/ArchitectureAssets';
@@ -64,6 +65,61 @@ const CLOG_SHARD_SPOTS: readonly [number, number, number][] = [
   [0.64, 0.34, 0.25],
   [-0.58, 0.42, -0.3],
   [0.12, 0.72, -0.45],
+];
+
+const CH1_RILL_COORDS: readonly [number, number][] = [
+  [2.8, -1.8],
+  [4.5, -6.2],
+  [0.5, -10.5],
+];
+
+const CH2_BRIDGE_COORDS: readonly [number, number][] = [
+  [-2.2, -5.5],
+  [1.2, -8.5],
+  [0.0, -12.0],
+];
+
+const CH7_RILL_COORDS: readonly [number, number][] = [
+  [-2.8, -6.2],
+  [3.2, -9.8],
+  [-1.2, -14.5],
+];
+
+const CH9_VANE_COORDS: readonly [number, number][] = [
+  [0.0, -5.0],
+  [-7.0, -12.0],
+  [7.0, -12.0],
+];
+
+const CH9_CUP_OFFSETS: readonly [number, number][] = [
+  [0.75, 0],
+  [-0.75, 0],
+  [0, 0.75],
+  [0, -0.75],
+];
+
+const CH11_DAM_COORDS: readonly [number, number][] = [
+  [-3.5, -5.5],
+  [3.2, -10.5],
+  [-2.8, -16.0],
+];
+
+const CH12_HEARTH_COORDS: readonly [number, number][] = [
+  [-6.0, 1.5],
+  [6.2, -8.5],
+  [0.0, -16.5],
+];
+
+const CH12_LENS_COORDS: readonly [number, number][] = [
+  [-4.8, -5.0],
+  [5.2, -9.5],
+  [0.0, -13.5],
+];
+
+const CH13_VALVE_COORDS: readonly [number, number][] = [
+  [-6.0, -10.0],
+  [6.0, -10.0],
+  [0.0, -16.5],
 ];
 
 const MIST_COORDS: readonly [number, number][] = [
@@ -1227,11 +1283,16 @@ export function buildBiome(
       const stamp = new THREE.Mesh(leafStampGeo, mats.brushedMetalMat);
       stamp.position.set(0, 0, 0.036);
       plaque.add(stamp);
+      const studParts: THREE.BufferGeometry[] = [];
       for (const sx of [-0.31, 0.31]) {
-        const stud = new THREE.Mesh(studGeo, mats.brushedMetalMat);
-        stud.position.set(sx, -0.16, 0.035);
-        plaque.add(stud);
+        const studPart = toMergedNormalizedPart(studGeo, false);
+        studPart.translate(sx, -0.16, 0.035);
+        studParts.push(studPart);
       }
+      const mergedStudsGeo = mergeGeometries(studParts, false);
+      for (let k = 0; k < studParts.length; k++) studParts[k].dispose();
+      disposables.push(mergedStudsGeo);
+      plaque.add(new THREE.Mesh(mergedStudsGeo, mats.brushedMetalMat));
       const eyelet = new THREE.Mesh(eyeletGeo, brassMat);
       eyelet.position.set(0.38, 0.84, 0.04);
       relicGroup.add(plaque, eyelet);
@@ -1347,16 +1408,21 @@ export function buildBiome(
       const disc = new THREE.Mesh(discGeo, pewterMat);
       disc.position.y = 0.66;
       disc.rotation.set(0.5, 0.2, 0.25);
+      const holeParts: THREE.BufferGeometry[] = [];
       for (const [hx, hz] of [
         [-0.1, -0.1],
         [0.1, -0.1],
         [-0.1, 0.1],
         [0.1, 0.1],
       ]) {
-        const hole = new THREE.Mesh(holeGeo, mats.mattePlasticMat);
-        hole.position.set(hx, 0, hz);
-        disc.add(hole);
+        const hp = toMergedNormalizedPart(holeGeo, false);
+        hp.translate(hx, 0, hz);
+        holeParts.push(hp);
       }
+      const mergedHolesGeo = mergeGeometries(holeParts, false);
+      for (let k = 0; k < holeParts.length; k++) holeParts[k].dispose();
+      disposables.push(mergedHolesGeo);
+      disc.add(new THREE.Mesh(mergedHolesGeo, mats.mattePlasticMat));
       relicGroup.add(disc);
     } else if (chapterRelic.id === 'relic_ch13') {
       // Ch13: Gleaming copper-brass teakettle rivet stud
@@ -1546,7 +1612,8 @@ export function buildBiome(
   let ch6ClogRock: THREE.Object3D | null = null;
   let ch6LucyModel: THREE.Group | null = null;
 
-  const updraftRings: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
+  const updraftRings: { x: number; baseY: number; z: number; phase: number }[] = [];
+  let updraftRingInst: THREE.InstancedMesh | null = null;
   const updraftCols = THERMAL_UPDRAFT_COLUMNS[chapter];
   if (updraftCols && updraftCols.length > 0) {
     const colCylGeo = new THREE.CylinderGeometry(2.6, 2.2, 6.8, 18, 1, true);
@@ -1567,53 +1634,135 @@ export function buildBiome(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    disposables.push(colCylGeo, colRingGeo, colMat, ringMat);
+    const colInst = new THREE.InstancedMesh(colCylGeo, colMat, updraftCols.length);
+    updraftRingInst = new THREE.InstancedMesh(colRingGeo, ringMat, updraftCols.length * 2);
+    const colArr = colInst.instanceMatrix.array as Float32Array;
+    const ringArr = updraftRingInst.instanceMatrix.array as Float32Array;
     for (let i = 0; i < updraftCols.length; i++) {
       const [ux, uz] = updraftCols[i];
       const uy = groundHeightAt(ux, uz);
-      const cyl = new THREE.Mesh(colCylGeo, colMat);
-      cyl.position.set(ux, uy + 3.4, uz);
-      cyl.updateMatrix();
-      cyl.matrixAutoUpdate = false;
-      group.add(cyl);
+      writeInstanceTRS(colArr, i, ux, uy + 3.4, uz, 1, 1, 1);
       for (let r = 0; r < 2; r++) {
-        const ring = new THREE.Mesh(colRingGeo, ringMat);
-        ring.position.set(ux, uy + 0.5 + r * 2.4, uz);
-        group.add(ring);
-        updraftRings.push({ mesh: ring, baseY: uy + 0.35, phase: i * 1.1 + r * 0.5 });
+        const idx = i * 2 + r;
+        const baseY = uy + 0.35;
+        writeInstanceTRS(ringArr, idx, ux, baseY + 2.6, uz, 1, 1, 1);
+        updraftRings.push({ x: ux, baseY, z: uz, phase: i * 1.1 + r * 0.5 });
       }
     }
+    colInst.instanceMatrix.needsUpdate = true;
+    colInst.computeBoundingSphere();
+    colInst.updateMatrix();
+    colInst.matrixAutoUpdate = false;
+    updraftRingInst.instanceMatrix.needsUpdate = true;
+    updraftRingInst.computeBoundingSphere();
+    if (updraftRingInst.boundingSphere) updraftRingInst.boundingSphere.radius += 3.5;
+    updraftRingInst.updateMatrix();
+    updraftRingInst.matrixAutoUpdate = false;
+    disposables.push(colCylGeo, colRingGeo, colMat, ringMat, colInst, updraftRingInst);
+    group.add(colInst, updraftRingInst);
   }
 
   const bouncePadCols = DEW_BOUNCE_PADS[chapter];
   if (bouncePadCols && bouncePadCols.length > 0) {
-    const padDomeGeo = new THREE.SphereGeometry(1.45, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-    padDomeGeo.scale(1.2, 0.42, 1.2);
-    const padRimGeo = new THREE.TorusGeometry(1.74, 0.08, 8, 28);
-    padRimGeo.rotateX(Math.PI / 2);
+    // Sculpted hydrostatic dew meniscus bounce cushion (LatheGeometry with subtle 8-fold capillary ripple)
+    const padProfile = [
+      new THREE.Vector2(0.001, 0.08),
+      new THREE.Vector2(1.42, 0.08),
+      new THREE.Vector2(1.56, 0.24),
+      new THREE.Vector2(1.44, 0.44),
+      new THREE.Vector2(1.06, 0.62),
+      new THREE.Vector2(0.55, 0.72),
+      new THREE.Vector2(0.001, 0.75),
+    ];
+    const padDomeGeo = new THREE.LatheGeometry(padProfile, 32);
+    const pdPos = padDomeGeo.attributes.position;
+    for (let v = 0; v < pdPos.count; v++) {
+      const vx = pdPos.getX(v);
+      const vy = pdPos.getY(v);
+      const vz = pdPos.getZ(v);
+      const ang = Math.atan2(vz, vx);
+      const ripple = 1 + Math.cos(ang * 8) * 0.025 * Math.min(1, vy * 2.2);
+      pdPos.setXYZ(v, vx * ripple, vy, vz * ripple);
+    }
+    padDomeGeo.computeVertexNormals();
+
+    // Sculpted 6-lobed botanical calyx cradle + turned basal collar ring
+    const calyxParts: THREE.BufferGeometry[] = [];
+    const cradleProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(1.52, 0.0),
+      new THREE.Vector2(1.78, 0.09),
+      new THREE.Vector2(1.74, 0.24),
+      new THREE.Vector2(1.46, 0.22),
+      new THREE.Vector2(1.38, 0.09),
+      new THREE.Vector2(0.001, 0.07),
+    ];
+    calyxParts.push(toMergedNormalizedPart(new THREE.LatheGeometry(cradleProfile, 24)));
+
+    const sepalShape = new THREE.Shape();
+    sepalShape.moveTo(-0.34, 0.0);
+    sepalShape.quadraticCurveTo(-0.46, 0.36, 0.0, 0.78);
+    sepalShape.quadraticCurveTo(0.46, 0.36, 0.34, 0.0);
+    sepalShape.closePath();
+    const rawSepal = new THREE.ExtrudeGeometry(sepalShape, {
+      depth: 0.08,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+    });
+    for (let s = 0; s < 6; s++) {
+      const ang = (s / 6) * Math.PI * 2;
+      const sp = toMergedNormalizedPart(rawSepal, false);
+      sp.rotateX(-1.12);
+      sp.rotateY(-ang);
+      sp.translate(Math.cos(ang) * 1.48, 0.14, Math.sin(ang) * 1.48);
+      calyxParts.push(sp);
+    }
+    rawSepal.dispose();
+    const padRimGeo = mergeGeometries(calyxParts, false);
+    for (let k = 0; k < calyxParts.length; k++) calyxParts[k].dispose();
+
     const padMat = new THREE.MeshPhysicalMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
       emissiveIntensity: 0.65,
-      roughness: 0.14,
+      roughness: 0.12,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.86,
     });
-    disposables.push(padDomeGeo, padRimGeo, padMat);
+    const calyxMat = new THREE.MeshStandardMaterial({
+      color: 0x0f766e,
+      emissive: 0x0d9488,
+      emissiveIntensity: 0.32,
+      roughness: 0.56,
+      metalness: 0.15,
+      normalMap: mats.leafNormal,
+    });
+    const padInst = new THREE.InstancedMesh(padDomeGeo, padMat, bouncePadCols.length);
+    const rimInst = new THREE.InstancedMesh(padRimGeo, calyxMat, bouncePadCols.length);
+    const padArr = padInst.instanceMatrix.array as Float32Array;
+    const rimArr = rimInst.instanceMatrix.array as Float32Array;
     for (let i = 0; i < bouncePadCols.length; i++) {
       const [px, pz] = bouncePadCols[i];
       const py = groundHeightAt(px, pz);
-      const pad = new THREE.Mesh(padDomeGeo, padMat);
-      pad.position.set(px, py + 0.05, pz);
-      pad.updateMatrix();
-      pad.matrixAutoUpdate = false;
-      const rim = new THREE.Mesh(padRimGeo, mats.waterMat);
-      rim.position.set(px, py + 0.09, pz);
-      rim.updateMatrix();
-      rim.matrixAutoUpdate = false;
-      group.add(pad, rim);
+      writeInstanceTRS(padArr, i, px, py + 0.02, pz, 1, 1, 1);
+      writeInstanceTRS(rimArr, i, px, py + 0.0, pz, 1, 1, 1);
     }
+    padInst.instanceMatrix.needsUpdate = true;
+    padInst.computeBoundingSphere();
+    padInst.updateMatrix();
+    padInst.matrixAutoUpdate = false;
+    rimInst.instanceMatrix.needsUpdate = true;
+    rimInst.computeBoundingSphere();
+    rimInst.castShadow = true;
+    rimInst.receiveShadow = true;
+    rimInst.updateMatrix();
+    rimInst.matrixAutoUpdate = false;
+    disposables.push(padDomeGeo, padRimGeo, padMat, calyxMat, padInst, rimInst);
+    group.add(rimInst, padInst);
   }
 
   const ch7Rills: THREE.Object3D[] = [];
@@ -1621,20 +1770,15 @@ export function buildBiome(
   const ch9VaneSpinners: { mesh: THREE.Object3D; aligned: boolean }[] = [];
   let ch10StarBridgeReveal: THREE.Group | null = null;
   const ch11DamClusters: THREE.Object3D[] = [];
-  const ch12IceLenses: THREE.Mesh[] = [];
+  const ch12IceLenses: THREE.Object3D[] = [];
   const ch13ValveIndicators: THREE.Mesh[] = [];
   let ch14AstrolabeRig: THREE.Group | null = null;
   let ch14PhaseStable = false;
 
   if (chapter === 1) {
-    const ch1RillCoords: readonly [number, number][] = [
-      [2.8, -1.8],
-      [4.5, -6.2],
-      [0.5, -10.5],
-    ];
     const rillBeadGeo = new THREE.SphereGeometry(0.14, 8, 8);
-    for (let i = 0; i < ch1RillCoords.length; i++) {
-      const [cx, cz] = ch1RillCoords[i];
+    for (let i = 0; i < CH1_RILL_COORDS.length; i++) {
+      const [cx, cz] = CH1_RILL_COORDS[i];
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(cx, groundHeightAt(cx, cz) + 0.14, cz),
         new THREE.Vector3(cx * 0.45, groundHeightAt(cx * 0.45, (cz - 23.8) * 0.5) + 0.14, (cz - 23.8) * 0.5),
@@ -1662,11 +1806,6 @@ export function buildBiome(
     }
     rillBeadGeo.dispose();
   } else if (chapter === 2) {
-    const ch2BridgeCoords: readonly [number, number][] = [
-      [-2.2, -5.5],
-      [1.2, -8.5],
-      [0.0, -12.0],
-    ];
     const lashingGeo = new THREE.TorusGeometry(0.145, 0.028, 6, 12);
     lashingGeo.rotateY(Math.PI / 2);
     const lashParts: THREE.BufferGeometry[] = [];
@@ -1678,13 +1817,12 @@ export function buildBiome(
     lashingGeo.dispose();
     const mergedLashingsGeo = mergeGeometries(lashParts, false);
     for (let k = 0; k < lashParts.length; k++) lashParts[k].dispose();
-    disposables.push(mergedLashingsGeo);
+    const bGeo = new THREE.CylinderGeometry(0.11, 0.11, 5.2, 8);
+    bGeo.rotateZ(Math.PI / 2);
+    disposables.push(mergedLashingsGeo, bGeo);
 
-    for (let i = 0; i < ch2BridgeCoords.length; i++) {
-      const [bx, bz] = ch2BridgeCoords[i];
-      const bGeo = new THREE.CylinderGeometry(0.11, 0.11, 5.2, 8);
-      bGeo.rotateZ(Math.PI / 2);
-      disposables.push(bGeo);
+    for (let i = 0; i < CH2_BRIDGE_COORDS.length; i++) {
+      const [bx, bz] = CH2_BRIDGE_COORDS[i];
       const bridgeGrp = new THREE.Group();
       bridgeGrp.add(new THREE.Mesh(bGeo, mats.silkMat), new THREE.Mesh(mergedLashingsGeo, mats.rootMat));
       bridgeGrp.position.set(bx * 0.5, groundHeightAt(bx, bz) + 0.28, bz);
@@ -1732,8 +1870,13 @@ export function buildBiome(
 
     // Sushi Sill sunlit porcelain ledge, carved bevel trim & Chaotic Era ground halo
     const sillY = groundHeightAt(SUSYA_SILL_POS.x, SUSYA_SILL_POS.z);
-    const sillGeo = new THREE.BoxGeometry(6.8, 0.24, 7.2);
-    const sillTrimGeo = new THREE.BoxGeometry(7.08, 0.12, 7.48);
+    const sillBasePart = toMergedNormalizedPart(new THREE.BoxGeometry(6.8, 0.24, 7.2));
+    const sillTrimPart = toMergedNormalizedPart(new THREE.BoxGeometry(7.08, 0.12, 7.48));
+    sillTrimPart.translate(0, -0.1, 0);
+    const sillMergedGeo = mergeGeometries([sillBasePart, sillTrimPart], false);
+    sillBasePart.dispose();
+    sillTrimPart.dispose();
+
     const sillMat = new THREE.MeshPhysicalMaterial({
       color: 0xe6dcc8,
       emissive: 0x451a03,
@@ -1741,10 +1884,15 @@ export function buildBiome(
       roughness: 0.55,
       clearcoat: 0.35,
     });
-    const haloGeo = new THREE.RingGeometry(1.1, 3.1, 36);
-    haloGeo.rotateX(-Math.PI / 2);
-    const triSunEtchGeo = new THREE.RingGeometry(0.76, 0.84, 36);
-    triSunEtchGeo.rotateX(-Math.PI / 2);
+    const haloPart = toMergedNormalizedPart(new THREE.RingGeometry(1.1, 3.1, 36));
+    haloPart.rotateX(-Math.PI / 2);
+    const triSunPart = toMergedNormalizedPart(new THREE.RingGeometry(0.76, 0.84, 36));
+    triSunPart.rotateX(-Math.PI / 2);
+    triSunPart.translate(0, 0.01, 0);
+    const sillHaloGeo = mergeGeometries([haloPart, triSunPart], false);
+    haloPart.dispose();
+    triSunPart.dispose();
+
     susyaSillHaloMat = new THREE.MeshBasicMaterial({
       color: 0xffc04d,
       transparent: true,
@@ -1774,27 +1922,19 @@ export function buildBiome(
     dropLatheBody.dispose();
     dropMeniscus.dispose();
     for (let k = 0; k < dropParts.length; k++) dropParts[k].dispose();
-    disposables.push(sillGeo, sillTrimGeo, sillMat, haloGeo, triSunEtchGeo, susyaSillHaloMat, dropSphereGeo);
+    disposables.push(sillMergedGeo, sillMat, sillHaloGeo, susyaSillHaloMat, dropSphereGeo);
 
-    const sillMesh = new THREE.Mesh(sillGeo, sillMat);
+    const sillMesh = new THREE.Mesh(sillMergedGeo, sillMat);
     sillMesh.position.set(SUSYA_SILL_POS.x - 0.1, sillY - 0.08, SUSYA_SILL_POS.z + 0.6);
     sillMesh.receiveShadow = true;
-    const sillTrim = new THREE.Mesh(sillTrimGeo, sillMat);
-    sillTrim.position.y = -0.1;
-    sillMesh.add(sillTrim);
-    sillMesh.traverse((o) => {
-      o.updateMatrix();
-      o.matrixAutoUpdate = false;
-    });
-    const haloMesh = new THREE.Mesh(haloGeo, susyaSillHaloMat);
+    sillMesh.updateMatrix();
+    sillMesh.matrixAutoUpdate = false;
+
+    const haloMesh = new THREE.Mesh(sillHaloGeo, susyaSillHaloMat);
     haloMesh.position.set(SUSYA_SILL_POS.x, sillY + 0.08, SUSYA_SILL_POS.z);
     haloMesh.updateMatrix();
     haloMesh.matrixAutoUpdate = false;
-    const triEtch = new THREE.Mesh(triSunEtchGeo, susyaSillHaloMat);
-    triEtch.position.set(SUSYA_SILL_POS.x, sillY + 0.09, SUSYA_SILL_POS.z);
-    triEtch.updateMatrix();
-    triEtch.matrixAutoUpdate = false;
-    group.add(sillMesh, haloMesh, triEtch);
+    group.add(sillMesh, haloMesh);
 
     for (let i = 0; i < 3; i++) {
       const dm = new THREE.Mesh(dropSphereGeo, mats.waterMat);
@@ -1925,6 +2065,10 @@ export function buildBiome(
     disposables.push(mergedClogShardsGeo);
     clogGroup.add(new THREE.Mesh(mergedClogShardsGeo, mats.pebbleMat));
     clogGroup.position.set(1.0, groundHeightAt(1.0, -12.5) + 0.85, -12.5);
+    clogGroup.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
     ch6ClogRock = clogGroup;
     group.add(ch6ClogRock);
 
@@ -1933,13 +2077,8 @@ export function buildBiome(
     ch6LucyModel.visible = false;
     group.add(ch6LucyModel);
   } else if (chapter === 7) {
-    const ch7Coords: readonly [number, number][] = [
-      [-2.8, -6.2],
-      [3.2, -9.8],
-      [-1.2, -14.5],
-    ];
-    for (let i = 0; i < ch7Coords.length; i++) {
-      const [cx, cz] = ch7Coords[i];
+    for (let i = 0; i < CH7_RILL_COORDS.length; i++) {
+      const [cx, cz] = CH7_RILL_COORDS[i];
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(cx, groundHeightAt(cx, cz) + 0.16, cz),
         new THREE.Vector3(cx * 0.4, groundHeightAt(cx * 0.4, (cz - 22) * 0.5) + 0.16, (cz - 22) * 0.5),
@@ -1956,127 +2095,493 @@ export function buildBiome(
     }
   } else if (chapter === 8) {
     ch8WormBridge = new THREE.Group();
-    const segGeo = new THREE.SphereGeometry(0.62, 14, 10);
+    const wormStartY = groundHeightAt(0.15, -15.6) + 0.22;
+    const wormEndY = groundHeightAt(-0.15, -23.8) + 0.22;
+    const wormMidY = Math.max(wormStartY, wormEndY, groundHeightAt(0, -19.7)) + 1.08;
+    const wormCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.16, wormStartY - 0.12, -15.4),
+      new THREE.Vector3(-0.32, (wormStartY + wormMidY) * 0.52, -17.5),
+      new THREE.Vector3(0.36, wormMidY, -19.7),
+      new THREE.Vector3(-0.28, (wormEndY + wormMidY) * 0.52, -21.9),
+      new THREE.Vector3(-0.14, wormEndY - 0.12, -24.0),
+    ]);
+
+    // Parametric 28-ring metameric annelid TubeGeometry with tapered prostomium/pygidium & furrow grooves
+    const radialSegs = 18;
+    const tubularSegs = 84;
+    const frames = wormCurve.computeFrenetFrames(tubularSegs, false);
+    const points = wormCurve.getSpacedPoints(tubularSegs);
+    const vertCount = (tubularSegs + 1) * (radialSegs + 1);
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+    const _wNormal = new THREE.Vector3();
+    const _wBinormal = new THREE.Vector3();
+    for (let i = 0; i <= tubularSegs; i++) {
+      const t = i / tubularSegs;
+      const center = points[i];
+      const N = frames.normals[i];
+      const B = frames.binormals[i];
+      const endTaper = Math.sin(Math.min(1, Math.max(0.02, t)) * Math.PI);
+      const radiusBase = 0.24 + 0.44 * Math.pow(endTaper, 0.48);
+      const clitellumSwell = Math.exp(-Math.pow((t - 0.34) / 0.08, 2)) * 0.11;
+      const segGroove = Math.abs(Math.sin(t * Math.PI * 26)) * 0.068 * endTaper;
+      const rRing = radiusBase + clitellumSwell + segGroove;
+
+      for (let j = 0; j <= radialSegs; j++) {
+        const u = j / radialSegs;
+        const theta = u * Math.PI * 2;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        // Slightly flatten ventral sole for walkability while arching dorsal ridge
+        const vScale = sin < 0 ? 0.72 : 0.92;
+        const hScale = 1.18;
+        _wNormal.copy(N).multiplyScalar(cos * rRing * hScale);
+        _wBinormal.copy(B).multiplyScalar(sin * rRing * vScale);
+        const idx = i * (radialSegs + 1) + j;
+        positions[idx * 3] = center.x + _wNormal.x + _wBinormal.x;
+        positions[idx * 3 + 1] = center.y + _wNormal.y + _wBinormal.y;
+        positions[idx * 3 + 2] = center.z + _wNormal.z + _wBinormal.z;
+        uvs[idx * 2] = t * 6.0;
+        uvs[idx * 2 + 1] = u;
+      }
+    }
+    for (let i = 0; i < tubularSegs; i++) {
+      for (let j = 0; j < radialSegs; j++) {
+        const a = i * (radialSegs + 1) + j;
+        const b = (i + 1) * (radialSegs + 1) + j;
+        const c = (i + 1) * (radialSegs + 1) + (j + 1);
+        const d = i * (radialSegs + 1) + (j + 1);
+        indices.push(a, b, d, b, c, d);
+      }
+    }
+    const wormBodyGeo = new THREE.BufferGeometry();
+    wormBodyGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    wormBodyGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    wormBodyGeo.setIndex(indices);
+    wormBodyGeo.computeVertexNormals();
+
     const wormMat = new THREE.MeshPhysicalMaterial({
-      color: 0xd97757,
-      roughness: 0.42,
-      clearcoat: 0.55,
+      color: 0xc26a4a,
+      roughness: 0.36,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.22,
+      normalMap: mats.cuticleNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+    });
+
+    // Sculpted LatheGeometry glandular clitellum saddle band oriented on the worm spine
+    const clitellumProfile = [
+      new THREE.Vector2(0.56, -0.58),
+      new THREE.Vector2(0.76, -0.34),
+      new THREE.Vector2(0.81, 0.0),
+      new THREE.Vector2(0.75, 0.34),
+      new THREE.Vector2(0.56, 0.58),
+    ];
+    const clitellumGeo = new THREE.LatheGeometry(clitellumProfile, 22);
+    clitellumGeo.rotateX(Math.PI / 2);
+    clitellumGeo.scale(1.18, 0.86, 1.0);
+    clitellumGeo.computeVertexNormals();
+    const clitellumMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd97706,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.14,
+      roughness: 0.24,
+      clearcoat: 0.85,
       normalMap: mats.cuticleNormal,
     });
-    disposables.push(segGeo, wormMat);
-    for (let s = 0; s < 10; s++) {
-      const seg = new THREE.Mesh(segGeo, wormMat);
-      seg.position.set(Math.sin(s * 0.45) * 0.35, 0.35 + Math.sin((s / 9) * Math.PI) * 0.8, -16 - s * 0.85);
-      seg.scale.set(1.1, 0.82, 1.1);
-      ch8WormBridge.add(seg);
-    }
-    ch8WormBridge.visible = false;
-    ch8WormBridge.traverse((o) => {
-      o.updateMatrix();
-      o.matrixAutoUpdate = false;
+    const clitPos = wormCurve.getPointAt(0.34);
+    const clitTan = wormCurve.getTangentAt(0.34);
+    const clitMesh = new THREE.Mesh(clitellumGeo, clitellumMat);
+    clitMesh.position.copy(clitPos);
+    clitMesh.lookAt(clitPos.x + clitTan.x, clitPos.y + clitTan.y, clitPos.z + clitTan.z);
+
+    // Peat-soil entry & exit anchor mounds grounding both bridgeheads into terrain
+    const moundGeo = new THREE.SphereGeometry(0.92, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    moundGeo.scale(1.2, 0.55, 1.25);
+    const moundStart = toMergedNormalizedPart(moundGeo, false);
+    moundStart.translate(0.16, groundHeightAt(0.16, -15.4) - 0.05, -15.4);
+    const moundEnd = toMergedNormalizedPart(moundGeo, true);
+    moundEnd.translate(-0.14, groundHeightAt(-0.14, -24.0) - 0.05, -24.0);
+    const anchorMoundsGeo = mergeGeometries([moundStart, moundEnd], false);
+    moundStart.dispose();
+    moundEnd.dispose();
+    const anchorMoundsMesh = new THREE.Mesh(anchorMoundsGeo, mats.pebbleMat);
+
+    // 48 chitinous setae bristles along the annelid flanks in 1 InstancedMesh draw call
+    const setaeCount = 48;
+    const setaeGeo = new THREE.ConeGeometry(0.036, 0.24, 5);
+    setaeGeo.translate(0, 0.1, 0);
+    const setaeMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      roughness: 0.42,
+      metalness: 0.25,
     });
+    const setaeInst = new THREE.InstancedMesh(setaeGeo, setaeMat, setaeCount);
+    const sDummy = new THREE.Object3D();
+    for (let b = 0; b < 24; b++) {
+      const t = 0.08 + (b / 23) * 0.84;
+      const p = wormCurve.getPointAt(t);
+      const tan = wormCurve.getTangentAt(t);
+      const rad = 0.62 * Math.pow(Math.sin(t * Math.PI), 0.48) + 0.16;
+      for (let side = 0; side < 2; side++) {
+        const sSign = side === 0 ? -1 : 1;
+        sDummy.position.set(p.x + sSign * rad * 1.02, p.y + 0.06, p.z);
+        sDummy.rotation.set(-0.35 + tan.y * 0.4, 0, -sSign * 1.15);
+        sDummy.scale.setScalar(0.8 + Math.sin(t * Math.PI) * 0.38);
+        sDummy.updateMatrix();
+        setaeInst.setMatrixAt(b * 2 + side, sDummy.matrix);
+      }
+    }
+    setaeInst.instanceMatrix.needsUpdate = true;
+    setaeInst.computeBoundingSphere();
+
+    const wormMesh = new THREE.Mesh(wormBodyGeo, wormMat);
+    wormMesh.castShadow = true;
+    wormMesh.receiveShadow = true;
+    disposables.push(
+      wormBodyGeo,
+      wormMat,
+      clitellumGeo,
+      clitellumMat,
+      anchorMoundsGeo,
+      setaeGeo,
+      setaeMat,
+      setaeInst
+    );
+    ch8WormBridge.add(wormMesh, clitMesh, anchorMoundsMesh, setaeInst);
+    ch8WormBridge.traverse((obj) => {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    });
+    ch8WormBridge.visible = false;
     group.add(ch8WormBridge);
   } else if (chapter === 9) {
-    const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 2.2, 8);
-    const crossGeo = new THREE.BoxGeometry(1.5, 0.09, 0.12);
-    const vaneCupGeo = new THREE.SphereGeometry(0.14, 8, 8);
+    // Turned brass mast + stone base pedestal + beveled NSEW cardinal cross brace
+    const mastProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.38, 0.0),
+      new THREE.Vector2(0.35, 0.14),
+      new THREE.Vector2(0.24, 0.24),
+      new THREE.Vector2(0.16, 0.42),
+      new THREE.Vector2(0.11, 1.38),
+      new THREE.Vector2(0.18, 1.48),
+      new THREE.Vector2(0.12, 1.58),
+      new THREE.Vector2(0.09, 2.24),
+      new THREE.Vector2(0.15, 2.34),
+      new THREE.Vector2(0.001, 2.42),
+    ];
+    const mastParts: THREE.BufferGeometry[] = [
+      toMergedNormalizedPart(new THREE.LatheGeometry(mastProfile, 16)),
+    ];
+    const cardinalArm = new THREE.Shape();
+    cardinalArm.moveTo(-0.56, -0.045);
+    cardinalArm.lineTo(0.42, -0.045);
+    cardinalArm.lineTo(0.62, 0);
+    cardinalArm.lineTo(0.42, 0.045);
+    cardinalArm.lineTo(-0.56, 0.045);
+    cardinalArm.closePath();
+    const cArmRaw = new THREE.ExtrudeGeometry(cardinalArm, {
+      depth: 0.05,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.014,
+      bevelThickness: 0.014,
+    });
+    for (let ca = 0; ca < 2; ca++) {
+      const cArm = toMergedNormalizedPart(cArmRaw, false);
+      cArm.rotateX(-Math.PI / 2);
+      cArm.rotateY(ca * (Math.PI / 2));
+      cArm.translate(0, 1.88, 0);
+      mastParts.push(cArm);
+    }
+    cArmRaw.dispose();
+    const mastGeo = mergeGeometries(mastParts, false);
+    for (let k = 0; k < mastParts.length; k++) mastParts[k].dispose();
+
+    // Sculpted anemometer spinner: domed brass hub + 4 swept curved arms + 4 hollow concave cups + beveled pointer vane
+    const hubProfile = [
+      new THREE.Vector2(0.001, -0.14),
+      new THREE.Vector2(0.16, -0.11),
+      new THREE.Vector2(0.19, 0.0),
+      new THREE.Vector2(0.14, 0.14),
+      new THREE.Vector2(0.001, 0.24),
+    ];
+    const spinnerParts: THREE.BufferGeometry[] = [
+      toMergedNormalizedPart(new THREE.LatheGeometry(hubProfile, 14)),
+    ];
+
+    const cupProfile = [
+      new THREE.Vector2(0.001, -0.02),
+      new THREE.Vector2(0.16, -0.02),
+      new THREE.Vector2(0.19, 0.08),
+      new THREE.Vector2(0.175, 0.18),
+      new THREE.Vector2(0.14, 0.18),
+      new THREE.Vector2(0.125, 0.06),
+      new THREE.Vector2(0.001, 0.02),
+    ];
+    const cupGeo = new THREE.LatheGeometry(cupProfile, 14);
+    for (let ci = 0; ci < CH9_CUP_OFFSETS.length; ci++) {
+      const [cx, cz] = CH9_CUP_OFFSETS[ci];
+      const ang = Math.atan2(cz, cx);
+      const armCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(Math.cos(ang) * 0.12, 0.0, Math.sin(ang) * 0.12),
+        new THREE.Vector3(cx * 0.55, 0.06, cz * 0.55),
+        new THREE.Vector3(cx, 0.02, cz),
+      ]);
+      spinnerParts.push(toMergedNormalizedPart(new THREE.TubeGeometry(armCurve, 10, 0.036, 6, false)));
+      const cupPart = toMergedNormalizedPart(cupGeo, false);
+      // Orient cup opening tangentially so all 4 cups scoop airflow symmetrically
+      cupPart.rotateX(Math.PI / 2);
+      cupPart.rotateY(ang + Math.PI / 2);
+      cupPart.translate(cx, 0.02, cz);
+      spinnerParts.push(cupPart);
+    }
+    cupGeo.dispose();
+
+    const vaneShape = new THREE.Shape();
+    vaneShape.moveTo(-0.88, -0.14);
+    vaneShape.lineTo(-0.46, -0.04);
+    vaneShape.lineTo(0.56, -0.035);
+    vaneShape.lineTo(0.56, -0.11);
+    vaneShape.lineTo(0.92, 0.0);
+    vaneShape.lineTo(0.56, 0.11);
+    vaneShape.lineTo(0.56, 0.035);
+    vaneShape.lineTo(-0.46, 0.04);
+    vaneShape.lineTo(-0.88, 0.16);
+    vaneShape.lineTo(-0.74, 0.0);
+    vaneShape.closePath();
+    const vaneArrow = toMergedNormalizedPart(
+      new THREE.ExtrudeGeometry(vaneShape, {
+        depth: 0.045,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        bevelSize: 0.015,
+        bevelThickness: 0.015,
+      })
+    );
+    vaneArrow.translate(0, 0.24, -0.022);
+    spinnerParts.push(vaneArrow);
+
+    const spinnerGeo = mergeGeometries(spinnerParts, false);
+    for (let k = 0; k < spinnerParts.length; k++) spinnerParts[k].dispose();
     const vaneMat = new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
-      metalness: 0.85,
-      roughness: 0.25,
+      metalness: 0.88,
+      roughness: 0.22,
+      normalMap: mats.metalNormal,
     });
-    disposables.push(poleGeo, crossGeo, vaneCupGeo, vaneMat);
-    const vaneCoords: readonly [number, number][] = [
-      [0.0, -5.0],
-      [-7.0, -12.0],
-      [7.0, -12.0],
-    ];
-    for (let i = 0; i < vaneCoords.length; i++) {
-      const [vx, vz] = vaneCoords[i];
+    disposables.push(mastGeo, spinnerGeo, vaneMat);
+    for (let i = 0; i < CH9_VANE_COORDS.length; i++) {
+      const [vx, vz] = CH9_VANE_COORDS[i];
       const vy = groundHeightAt(vx, vz);
-      const base = new THREE.Mesh(poleGeo, mats.brushedMetalMat);
-      base.position.set(vx, vy + 1.1, vz);
+      const base = new THREE.Mesh(mastGeo, mats.brushedMetalMat);
+      base.position.set(vx, vy, vz);
+      base.castShadow = true;
+      base.receiveShadow = true;
       base.updateMatrix();
       base.matrixAutoUpdate = false;
-      const spinner = new THREE.Group();
-      spinner.position.set(vx, vy + 2.2, vz);
-      const armA = new THREE.Mesh(crossGeo, vaneMat);
-      const armB = new THREE.Mesh(crossGeo, vaneMat);
-      armB.rotation.y = Math.PI / 2;
-      spinner.add(armA, armB);
-      for (const [cx, cz] of [
-        [0.75, 0],
-        [-0.75, 0],
-        [0, 0.75],
-        [0, -0.75],
-      ]) {
-        const cup = new THREE.Mesh(vaneCupGeo, vaneMat);
-        cup.position.set(cx, 0.04, cz);
-        spinner.add(cup);
-      }
+      const spinner = new THREE.Mesh(spinnerGeo, vaneMat);
+      spinner.position.set(vx, vy + 2.38, vz);
+      spinner.castShadow = true;
       group.add(base, spinner);
       ch9VaneSpinners.push({ mesh: spinner, aligned: false });
     }
   } else if (chapter === 10) {
+    // Ch10: Umo's Sculpted Cambered Star-Silk Bridge — beveled arched deck, side curb rails, transverse cleats, 4-point star runes & crystal lantern stanchions
     ch10StarBridgeReveal = new THREE.Group();
-    const beamGeo = new THREE.BoxGeometry(1.6, 0.14, 11.5);
-    const orbGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const deckYAt = (zPos: number) => {
+      const u = (zPos + 16.5) / 5.75; // -1 at south approach (-22.25), +1 at north (-10.75)
+      const arch = (1 - u * u) * 0.42;
+      return groundHeightAt(0, zPos) + 0.24 + arch;
+    };
+
+    // Beveled arched bridge deck plank built as side-profile ExtrudeGeometry rotated across bridge width
+    const archDeckShape = new THREE.Shape();
+    const deckSteps = 16;
+    for (let i = 0; i <= deckSteps; i++) {
+      const zPos = -22.25 + (i / deckSteps) * 11.5;
+      const topY = deckYAt(zPos);
+      if (i === 0) archDeckShape.moveTo(zPos, topY);
+      else archDeckShape.lineTo(zPos, topY);
+    }
+    for (let i = deckSteps; i >= 0; i--) {
+      const zPos = -22.25 + (i / deckSteps) * 11.5;
+      archDeckShape.lineTo(zPos, deckYAt(zPos) - 0.16);
+    }
+    archDeckShape.closePath();
+    const rawArchDeck = new THREE.ExtrudeGeometry(archDeckShape, {
+      depth: 1.56,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.04,
+      bevelThickness: 0.04,
+    });
+    rawArchDeck.translate(0, 0, -0.78);
+    rawArchDeck.rotateY(-Math.PI / 2);
+
     const bridgeMat = new THREE.MeshPhysicalMaterial({
       color: 0xc7d2fe,
-      emissive: 0x818cf8,
-      emissiveIntensity: 0.68,
-      roughness: 0.16,
+      emissive: 0x6366f1,
+      emissiveIntensity: 0.58,
+      roughness: 0.14,
+      clearcoat: 0.9,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.88,
     });
-    disposables.push(beamGeo, orbGeo, bridgeMat);
-    const span = new THREE.Mesh(beamGeo, bridgeMat);
-    span.position.set(0, groundHeightAt(0, -16.5) + 0.45, -16.5);
-    ch10StarBridgeReveal.add(span);
-    for (let i = 0; i < 4; i++) {
-      const orb = new THREE.Mesh(orbGeo, bridgeMat);
-      orb.position.set(i % 2 === 0 ? -0.75 : 0.75, groundHeightAt(0, -12 - i * 2.5) + 0.85, -12 - i * 2.5);
-      ch10StarBridgeReveal.add(orb);
+
+    // Brass-and-starlight bridge trim: side curb rails + 8 transverse cleats + 3 beveled 4-point star inlays + 6 lantern stanchions
+    const trimParts: THREE.BufferGeometry[] = [];
+    const curbShape = new THREE.Shape();
+    for (let i = 0; i <= deckSteps; i++) {
+      const zPos = -22.25 + (i / deckSteps) * 11.5;
+      const ty = deckYAt(zPos) + 0.12;
+      if (i === 0) curbShape.moveTo(zPos, ty);
+      else curbShape.lineTo(zPos, ty);
     }
-    ch10StarBridgeReveal.visible = false;
-    ch10StarBridgeReveal.traverse((o) => {
-      o.updateMatrix();
-      o.matrixAutoUpdate = false;
+    for (let i = deckSteps; i >= 0; i--) {
+      const zPos = -22.25 + (i / deckSteps) * 11.5;
+      curbShape.lineTo(zPos, deckYAt(zPos) - 0.04);
+    }
+    curbShape.closePath();
+    const rawCurb = new THREE.ExtrudeGeometry(curbShape, {
+      depth: 0.12,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
     });
+    rawCurb.translate(0, 0, -0.06);
+    rawCurb.rotateY(-Math.PI / 2);
+    for (let side = -1; side <= 1; side += 2) {
+      const cp = toMergedNormalizedPart(rawCurb, false);
+      cp.translate(side * 0.82, 0, 0);
+      trimParts.push(cp);
+    }
+    rawCurb.dispose();
+
+    // 8 transverse star-silk binding ribs across the deck
+    const cleatGeo = new THREE.BoxGeometry(1.66, 0.07, 0.16);
+    for (let c = 0; c < 8; c++) {
+      const cz = -21.4 + (c / 7) * 9.8;
+      const cl = toMergedNormalizedPart(cleatGeo, false);
+      cl.translate(0, deckYAt(cz) + 0.03, cz);
+      trimParts.push(cl);
+    }
+    cleatGeo.dispose();
+
+    // 3 inlaid 4-point beveled star medallions down the centerline
+    const runeStarShape = new THREE.Shape();
+    for (let p = 0; p < 8; p++) {
+      const a = (p / 8) * Math.PI * 2;
+      const rad = p % 2 === 0 ? 0.42 : 0.16;
+      if (p === 0) runeStarShape.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else runeStarShape.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    runeStarShape.closePath();
+    const rawRuneStar = new THREE.ExtrudeGeometry(runeStarShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.015,
+      bevelThickness: 0.015,
+    });
+    rawRuneStar.rotateX(-Math.PI / 2);
+    for (let r = 0; r < 3; r++) {
+      const rz = -20.0 + r * 3.5;
+      const sp = toMergedNormalizedPart(rawRuneStar, false);
+      sp.translate(0, deckYAt(rz) + 0.05, rz);
+      trimParts.push(sp);
+    }
+    rawRuneStar.dispose();
+
+    // 6 sculpted crystal lantern stanchions (turned base socket + faceted prism + orbital ring)
+    const socketProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.18, 0.0),
+      new THREE.Vector2(0.15, 0.12),
+      new THREE.Vector2(0.08, 0.32),
+      new THREE.Vector2(0.14, 0.42),
+      new THREE.Vector2(0.001, 0.44),
+    ];
+    const socketPart = toMergedNormalizedPart(new THREE.LatheGeometry(socketProfile, 12));
+    const prismPart = toMergedNormalizedPart(new THREE.OctahedronGeometry(0.20, 0));
+    prismPart.scale(0.85, 1.35, 0.85);
+    prismPart.translate(0, 0.66, 0);
+    const haloPart = toMergedNormalizedPart(new THREE.TorusGeometry(0.27, 0.03, 6, 16));
+    haloPart.rotateX(Math.PI * 0.32);
+    haloPart.translate(0, 0.66, 0);
+    const rawLantern = mergeGeometries([socketPart, prismPart, haloPart], false);
+    socketPart.dispose();
+    prismPart.dispose();
+    haloPart.dispose();
+
+    for (let i = 0; i < 6; i++) {
+      const lz = -12.0 - Math.floor(i / 2) * 4.5;
+      const lx = i % 2 === 0 ? -0.84 : 0.84;
+      const lp = toMergedNormalizedPart(rawLantern, false);
+      lp.translate(lx, deckYAt(lz) + 0.06, lz);
+      trimParts.push(lp);
+    }
+    rawLantern.dispose();
+
+    const bridgeTrimGeo = mergeGeometries(trimParts, false);
+    for (let k = 0; k < trimParts.length; k++) trimParts[k].dispose();
+
+    const bridgeTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.72,
+      metalness: 0.84,
+      roughness: 0.22,
+      normalMap: mats.metalNormal,
+    });
+
+    disposables.push(rawArchDeck, bridgeMat, bridgeTrimGeo, bridgeTrimMat);
+    const bridgeMesh = new THREE.Mesh(rawArchDeck, bridgeMat);
+    bridgeMesh.castShadow = true;
+    bridgeMesh.receiveShadow = true;
+    bridgeMesh.updateMatrix();
+    bridgeMesh.matrixAutoUpdate = false;
+    const trimMesh = new THREE.Mesh(bridgeTrimGeo, bridgeTrimMat);
+    trimMesh.castShadow = true;
+    trimMesh.updateMatrix();
+    trimMesh.matrixAutoUpdate = false;
+    ch10StarBridgeReveal.add(bridgeMesh, trimMesh);
+    ch10StarBridgeReveal.visible = false;
+    ch10StarBridgeReveal.updateMatrix();
+    ch10StarBridgeReveal.matrixAutoUpdate = false;
     group.add(ch10StarBridgeReveal);
   } else if (chapter === 11) {
-    const damCoords: readonly [number, number][] = [
-      [-3.5, -5.5],
-      [3.2, -10.5],
-      [-2.8, -16.0],
-    ];
     const logGeo = new THREE.CylinderGeometry(0.22, 0.24, 3.6, 8);
     logGeo.rotateZ(Math.PI / 2);
+    const damParts: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 3; k++) {
+      const p = toMergedNormalizedPart(logGeo, false);
+      p.rotateY((k - 1) * 0.35);
+      p.translate((k - 1) * 0.4, 0.22 + (k % 2) * 0.18, (k - 1) * 0.24);
+      damParts.push(p);
+    }
+    logGeo.dispose();
+    const damClusterGeo = mergeGeometries(damParts, false);
+    for (let k = 0; k < damParts.length; k++) damParts[k].dispose();
     const damLeafMat = new THREE.MeshStandardMaterial({
       color: 0xc2410c,
       roughness: 0.82,
       normalMap: mats.barkNormal,
     });
-    disposables.push(logGeo, damLeafMat);
-    for (let i = 0; i < damCoords.length; i++) {
-      const [dx, dz] = damCoords[i];
-      const dGrp = new THREE.Group();
-      for (let k = 0; k < 3; k++) {
-        const piece = new THREE.Mesh(logGeo, damLeafMat);
-        piece.position.set((k - 1) * 0.4, 0.22 + (k % 2) * 0.18, (k - 1) * 0.24);
-        piece.rotation.y = (k - 1) * 0.35;
-        dGrp.add(piece);
-      }
-      dGrp.position.set(dx, groundHeightAt(dx, dz), dz);
-      dGrp.traverse((o) => {
-        o.updateMatrix();
-        o.matrixAutoUpdate = false;
-      });
-      group.add(dGrp);
-      ch11DamClusters.push(dGrp);
+    disposables.push(damClusterGeo, damLeafMat);
+    for (let i = 0; i < CH11_DAM_COORDS.length; i++) {
+      const [dx, dz] = CH11_DAM_COORDS[i];
+      const damMesh = new THREE.Mesh(damClusterGeo, damLeafMat);
+      damMesh.position.set(dx, groundHeightAt(dx, dz), dz);
+      damMesh.updateMatrix();
+      damMesh.matrixAutoUpdate = false;
+      group.add(damMesh);
+      ch11DamClusters.push(damMesh);
     }
   } else if (chapter === 12) {
-    // Warm mossy hearth circles matching MICRO_DEW_ZONES[12] + 3 sculpted melting ice lenses
+    // Warm mossy hearth circles matching MICRO_DEW_ZONES[12] + 3 sculpted meniscus melting ice lenses with internal frost crystals
     const hearthRingGeo = new THREE.RingGeometry(2.6, 3.1, 28);
     hearthRingGeo.rotateX(-Math.PI / 2);
     const hearthMat = new THREE.MeshBasicMaterial({
@@ -2086,42 +2591,197 @@ export function buildBiome(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const lensGeo = new THREE.OctahedronGeometry(0.95, 1);
-    lensGeo.scale(1.25, 0.48, 1.25);
+
+    // Biconcave optical ice meniscus profile seated flush on terrain
+    const lensProfile = [
+      new THREE.Vector2(0.001, 0.02),
+      new THREE.Vector2(1.24, 0.02),
+      new THREE.Vector2(1.28, 0.16),
+      new THREE.Vector2(1.16, 0.38),
+      new THREE.Vector2(0.92, 0.56),
+      new THREE.Vector2(0.55, 0.48),
+      new THREE.Vector2(0.24, 0.36),
+      new THREE.Vector2(0.001, 0.32),
+    ];
+    const lensGeo = new THREE.LatheGeometry(lensProfile, 30);
+    const lPos = lensGeo.attributes.position;
+    for (let i = 0; i < lPos.count; i++) {
+      const vx = lPos.getX(i);
+      const vy = lPos.getY(i);
+      const vz = lPos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      const facet = 1 + Math.cos(ang * 6) * 0.045 * (vy / 0.56);
+      lPos.setXYZ(i, vx * facet, vy, vz * facet);
+    }
+    lensGeo.computeVertexNormals();
+
+    // Internal crystalline frost star & frosted basal collar merged into 1 geo
+    const shardShape = new THREE.Shape();
+    shardShape.moveTo(0, -0.05);
+    shardShape.lineTo(0.86, -0.09);
+    shardShape.lineTo(1.06, 0);
+    shardShape.lineTo(0.86, 0.09);
+    shardShape.lineTo(0, 0.05);
+    shardShape.closePath();
+    const rawShard = new THREE.ExtrudeGeometry(shardShape, {
+      depth: 0.12,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+    });
+    const coreParts: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < 6; s++) {
+      const sp = toMergedNormalizedPart(rawShard, false);
+      sp.rotateX(-Math.PI / 2);
+      sp.rotateZ(0.12);
+      sp.rotateY((s * Math.PI) / 3);
+      sp.translate(0, 0.22, 0);
+      coreParts.push(sp);
+    }
+    rawShard.dispose();
+    const rimCollar = toMergedNormalizedPart(new THREE.TorusGeometry(1.2, 0.075, 8, 28));
+    rimCollar.rotateX(Math.PI / 2);
+    rimCollar.translate(0, 0.08, 0);
+    coreParts.push(rimCollar);
+    const frostCoreGeo = mergeGeometries(coreParts, false);
+    for (let k = 0; k < coreParts.length; k++) coreParts[k].dispose();
+
     const lensMat = new THREE.MeshPhysicalMaterial({
       color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.55,
-      roughness: 0.08,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.34,
+      roughness: 0.06,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      ior: 1.31,
+      iridescence: 0.42,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.78,
+      normalMap: mats.rockNormal,
+      normalScale: new THREE.Vector2(0.28, 0.28),
     });
-    disposables.push(hearthRingGeo, hearthMat, lensGeo, lensMat);
-    for (const [hx, hz] of [
-      [-6.0, 1.5],
-      [6.2, -8.5],
-      [0.0, -16.5],
-    ]) {
-      const ring = new THREE.Mesh(hearthRingGeo, hearthMat);
-      ring.position.set(hx, groundHeightAt(hx, hz) + 0.09, hz);
-      ring.updateMatrix();
-      ring.matrixAutoUpdate = false;
-      group.add(ring);
+    const frostCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+    });
+
+    const hearthInst = new THREE.InstancedMesh(hearthRingGeo, hearthMat, CH12_HEARTH_COORDS.length);
+    const hearthArr = hearthInst.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < CH12_HEARTH_COORDS.length; i++) {
+      const [hx, hz] = CH12_HEARTH_COORDS[i];
+      writeInstanceTRS(hearthArr, i, hx, groundHeightAt(hx, hz) + 0.09, hz, 1, 1, 1);
     }
-    for (const [lx, lz] of [
-      [-4.8, -5.0],
-      [5.2, -9.5],
-      [0.0, -13.5],
-    ]) {
-      const lens = new THREE.Mesh(lensGeo, lensMat);
-      lens.position.set(lx, groundHeightAt(lx, lz) + 0.38, lz);
-      group.add(lens);
-      ch12IceLenses.push(lens);
+    hearthInst.instanceMatrix.needsUpdate = true;
+    hearthInst.computeBoundingSphere();
+    hearthInst.updateMatrix();
+    hearthInst.matrixAutoUpdate = false;
+    disposables.push(
+      hearthRingGeo,
+      hearthMat,
+      hearthInst,
+      lensGeo,
+      frostCoreGeo,
+      lensMat,
+      frostCoreMat
+    );
+    group.add(hearthInst);
+    for (let i = 0; i < CH12_LENS_COORDS.length; i++) {
+      const [lx, lz] = CH12_LENS_COORDS[i];
+      const ly = groundHeightAt(lx, lz);
+      const lensGrp = new THREE.Group();
+      const outerMesh = new THREE.Mesh(lensGeo, lensMat);
+      outerMesh.castShadow = true;
+      outerMesh.receiveShadow = true;
+      const coreMesh = new THREE.Mesh(frostCoreGeo, frostCoreMat);
+      lensGrp.add(coreMesh, outerMesh);
+      lensGrp.position.set(lx, ly + 0.02, lz);
+      lensGrp.rotation.y = i * 0.78;
+      lensGrp.traverse((obj) => {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      });
+      group.add(lensGrp);
+      ch12IceLenses.push(lensGrp);
     }
   } else if (chapter === 13) {
-    const capRingGeo = new THREE.TorusGeometry(0.68, 0.14, 8, 20);
-    capRingGeo.rotateX(Math.PI / 2);
+    // Ch13: Grounded cast-brass stove valve escutcheon housings (always visible) + beveled pointer dial & pilot ring indicators (reveal when tuned)
+    const bezelParts: THREE.BufferGeometry[] = [];
+    const bezelProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(1.08, 0.0),
+      new THREE.Vector2(1.04, 0.12),
+      new THREE.Vector2(0.84, 0.24),
+      new THREE.Vector2(0.58, 0.24),
+      new THREE.Vector2(0.54, 0.10),
+      new THREE.Vector2(0.001, 0.08),
+    ];
+    bezelParts.push(toMergedNormalizedPart(new THREE.LatheGeometry(bezelProfile, 24)));
+    const tickGeo = new THREE.BoxGeometry(0.08, 0.06, 0.22);
+    for (let t = 0; t < 8; t++) {
+      const ang = (t / 8) * Math.PI * 2;
+      const tp = toMergedNormalizedPart(tickGeo, false);
+      tp.rotateY(-ang + Math.PI / 2);
+      tp.translate(Math.cos(ang) * 0.90, 0.19, Math.sin(ang) * 0.90);
+      bezelParts.push(tp);
+    }
+    tickGeo.dispose();
+    const valveBezelGeo = mergeGeometries(bezelParts, false);
+    for (let k = 0; k < bezelParts.length; k++) bezelParts[k].dispose();
+
+    const bezelInst = new THREE.InstancedMesh(valveBezelGeo, mats.brushedMetalMat, CH13_VALVE_COORDS.length);
+    const bezelArr = bezelInst.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < CH13_VALVE_COORDS.length; i++) {
+      const [vx, vz] = CH13_VALVE_COORDS[i];
+      writeInstanceTRS(bezelArr, i, vx, groundHeightAt(vx, vz), vz, 1, 1, 1);
+    }
+    bezelInst.instanceMatrix.needsUpdate = true;
+    bezelInst.computeBoundingSphere();
+    bezelInst.castShadow = true;
+    bezelInst.receiveShadow = true;
+    bezelInst.updateMatrix();
+    bezelInst.matrixAutoUpdate = false;
+
+    // Tuned glowing burner knob crown + beveled pointer vane + halo collar
+    const knobParts: THREE.BufferGeometry[] = [];
+    const knobProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.52, 0.0),
+      new THREE.Vector2(0.48, 0.22),
+      new THREE.Vector2(0.38, 0.34),
+      new THREE.Vector2(0.001, 0.36),
+    ];
+    knobParts.push(toMergedNormalizedPart(new THREE.LatheGeometry(knobProfile, 20)));
+    const vaneShape = new THREE.Shape();
+    vaneShape.moveTo(-0.56, -0.09);
+    vaneShape.lineTo(0.44, -0.09);
+    vaneShape.lineTo(0.76, 0.0);
+    vaneShape.lineTo(0.44, 0.09);
+    vaneShape.lineTo(-0.56, 0.09);
+    vaneShape.closePath();
+    const vanePart = toMergedNormalizedPart(
+      new THREE.ExtrudeGeometry(vaneShape, {
+        depth: 0.14,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        bevelSize: 0.03,
+        bevelThickness: 0.03,
+      })
+    );
+    vanePart.rotateX(-Math.PI / 2);
+    vanePart.translate(0, 0.32, 0);
+    knobParts.push(vanePart);
+
+    const pilotRing = toMergedNormalizedPart(new THREE.TorusGeometry(0.76, 0.09, 8, 24));
+    pilotRing.rotateX(Math.PI / 2);
+    pilotRing.translate(0, 0.16, 0);
+    knobParts.push(pilotRing);
+
+    const valveDialGeo = mergeGeometries(knobParts, false);
+    for (let k = 0; k < knobParts.length; k++) knobParts[k].dispose();
+
     const tunedMat = new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
       emissive: 0xf59e0b,
@@ -2129,44 +2789,211 @@ export function buildBiome(
       metalness: 0.85,
       roughness: 0.22,
     });
-    disposables.push(capRingGeo, tunedMat);
-    for (const [vx, vz] of [
-      [-6.0, -10.0],
-      [6.0, -10.0],
-      [0.0, -16.5],
-    ]) {
-      const ring = new THREE.Mesh(capRingGeo, tunedMat);
-      ring.position.set(vx, groundHeightAt(vx, vz) + 0.26, vz);
-      ring.visible = false;
-      ring.updateMatrix();
-      ring.matrixAutoUpdate = false;
-      group.add(ring);
-      ch13ValveIndicators.push(ring);
+    disposables.push(valveBezelGeo, bezelInst, valveDialGeo, tunedMat);
+    group.add(bezelInst);
+    for (let i = 0; i < CH13_VALVE_COORDS.length; i++) {
+      const [vx, vz] = CH13_VALVE_COORDS[i];
+      const dial = new THREE.Mesh(valveDialGeo, tunedMat);
+      dial.position.set(vx, groundHeightAt(vx, vz) + 0.10, vz);
+      dial.rotation.y = (i - 1) * 0.48;
+      dial.castShadow = true;
+      dial.visible = false;
+      dial.updateMatrix();
+      dial.matrixAutoUpdate = false;
+      group.add(dial);
+      ch13ValveIndicators.push(dial);
     }
   } else if (chapter === 14) {
-    ch14AstrolabeRig = new THREE.Group();
-    const ringOuterGeo = new THREE.TorusGeometry(4.2, 0.16, 10, 42);
-    const ringInnerGeo = new THREE.TorusGeometry(2.9, 0.12, 8, 36);
-    const sunOrbGeo = new THREE.SphereGeometry(0.48, 14, 12);
-    const astroGoldMat = new THREE.MeshStandardMaterial({
-      color: 0xfde047,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.85,
-      metalness: 0.88,
-      roughness: 0.2,
-    });
-    disposables.push(ringOuterGeo, ringInnerGeo, sunOrbGeo, astroGoldMat);
-    const ringA = new THREE.Mesh(ringOuterGeo, astroGoldMat);
-    const ringB = new THREE.Mesh(ringInnerGeo, astroGoldMat);
-    ringB.rotation.x = Math.PI / 3;
-    ch14AstrolabeRig.add(ringA, ringB);
-    for (let s = 0; s < 3; s++) {
-      const ang = (s / 3) * Math.PI * 2;
-      const sun = new THREE.Mesh(sunOrbGeo, astroGoldMat);
-      sun.position.set(Math.cos(ang) * 4.2, 0, Math.sin(ang) * 4.2);
-      ch14AstrolabeRig.add(sun);
+    const astroBaseY = groundHeightAt(0, -10.5);
+    // Grounded monumental stone-and-brass astrolabe plinth & cradle yoke seated flush at terrain height
+    const plinthProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(2.35, 0.0),
+      new THREE.Vector2(2.25, 0.32),
+      new THREE.Vector2(1.75, 0.58),
+      new THREE.Vector2(1.15, 0.92),
+      new THREE.Vector2(1.02, 1.48),
+      new THREE.Vector2(1.38, 1.82),
+      new THREE.Vector2(1.22, 2.02),
+      new THREE.Vector2(0.001, 2.05),
+    ];
+    const plinthGeo = toMergedNormalizedPart(new THREE.LatheGeometry(plinthProfile, 16));
+    const yokeParts: THREE.BufferGeometry[] = [plinthGeo];
+    for (let side = -1; side <= 1; side += 2) {
+      const yokeCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 1.12, 1.85, 0),
+        new THREE.Vector3(side * 3.85, 3.35, 0),
+        new THREE.Vector3(side * 4.55, 6.8, 0),
+      ]);
+      const yokeTube = toMergedNormalizedPart(new THREE.TubeGeometry(yokeCurve, 18, 0.16, 8, false));
+      yokeParts.push(yokeTube);
     }
-    ch14AstrolabeRig.position.set(0, groundHeightAt(0, -10.5) + 6.8, -10.5);
+    const plinthMergedGeo = mergeGeometries(yokeParts, false);
+    for (let k = 0; k < yokeParts.length; k++) yokeParts[k].dispose();
+    const plinthMat = new THREE.MeshPhysicalMaterial({
+      color: 0x4b5563,
+      metalness: 0.48,
+      roughness: 0.42,
+      clearcoat: 0.4,
+      normalMap: mats.metalNormal,
+    });
+    const plinthMesh = new THREE.Mesh(plinthMergedGeo, plinthMat);
+    plinthMesh.position.set(0, astroBaseY - 0.04, -10.5);
+    plinthMesh.castShadow = true;
+    plinthMesh.receiveShadow = true;
+    plinthMesh.updateMatrix();
+    plinthMesh.matrixAutoUpdate = false;
+
+    const studGeo = new THREE.OctahedronGeometry(0.11, 0);
+    const studInst = new THREE.InstancedMesh(studGeo, mats.brushedMetalMat, 12);
+    const sDummy = new THREE.Object3D();
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      sDummy.position.set(Math.cos(ang) * 1.4, astroBaseY + 1.86, -10.5 + Math.sin(ang) * 1.4);
+      sDummy.rotation.set(0, ang, 0);
+      sDummy.updateMatrix();
+      studInst.setMatrixAt(i, sDummy.matrix);
+    }
+    studInst.instanceMatrix.needsUpdate = true;
+    studInst.computeBoundingSphere();
+    studInst.updateMatrix();
+    studInst.matrixAutoUpdate = false;
+    group.add(plinthMesh, studInst);
+
+    // Sculpted beveled ExtrudeGeometry zodiac gimbal rings + turned brass axis spindle
+    ch14AstrolabeRig = new THREE.Group();
+    const makeBevelRingShape = (outerR: number, innerR: number) => {
+      const s = new THREE.Shape();
+      s.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+      s.holes.push(hole);
+      return s;
+    };
+    const ringOuterGeo = new THREE.ExtrudeGeometry(makeBevelRingShape(4.32, 3.92), {
+      depth: 0.24,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.05,
+      bevelThickness: 0.05,
+      curveSegments: 36,
+    });
+    ringOuterGeo.translate(0, 0, -0.12);
+    ringOuterGeo.rotateX(Math.PI / 2);
+
+    const ringInnerGeo = new THREE.ExtrudeGeometry(makeBevelRingShape(3.05, 2.74), {
+      depth: 0.18,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.04,
+      bevelThickness: 0.04,
+      curveSegments: 30,
+    });
+    ringInnerGeo.translate(0, 0, -0.09);
+    ringInnerGeo.rotateX(Math.PI / 3);
+
+    const ringMeridianGeo = new THREE.TorusGeometry(2.15, 0.09, 8, 32);
+    ringMeridianGeo.rotateY(Math.PI / 4);
+
+    const spindleProfile = [
+      new THREE.Vector2(0.001, -4.6),
+      new THREE.Vector2(0.24, -4.3),
+      new THREE.Vector2(0.11, -3.7),
+      new THREE.Vector2(0.08, -0.45),
+      new THREE.Vector2(0.26, 0.0),
+      new THREE.Vector2(0.08, 0.45),
+      new THREE.Vector2(0.11, 3.7),
+      new THREE.Vector2(0.24, 4.3),
+      new THREE.Vector2(0.001, 4.65),
+    ];
+    const spindleGeo = new THREE.LatheGeometry(spindleProfile, 14);
+    const notchGeo = new THREE.BoxGeometry(0.14, 0.12, 0.42);
+    const astroParts: THREE.BufferGeometry[] = [
+      toMergedNormalizedPart(ringOuterGeo),
+      toMergedNormalizedPart(ringInnerGeo),
+      toMergedNormalizedPart(ringMeridianGeo),
+      toMergedNormalizedPart(spindleGeo),
+    ];
+    for (let d = 0; d < 12; d++) {
+      const ang = (d / 12) * Math.PI * 2;
+      const tick = toMergedNormalizedPart(notchGeo, false);
+      tick.rotateY(-ang + Math.PI / 2);
+      tick.translate(Math.cos(ang) * 4.12, 0.16, Math.sin(ang) * 4.12);
+      astroParts.push(tick);
+    }
+    notchGeo.dispose();
+    const astrolabeFrameGeo = mergeGeometries(astroParts, false);
+    for (let k = 0; k < astroParts.length; k++) astroParts[k].dispose();
+
+    const astroGoldMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfacc15,
+      emissive: 0x92400e,
+      emissiveIntensity: 0.42,
+      metalness: 0.9,
+      roughness: 0.18,
+      clearcoat: 0.72,
+      normalMap: mats.metalNormal,
+    });
+
+    // Sculpted 6-ray beveled stellar corona + inner orbital halo + sphere core for each of the Three Suns
+    const starShape = new THREE.Shape();
+    const rays = 6;
+    for (let r = 0; r < rays * 2; r++) {
+      const a = (r / (rays * 2)) * Math.PI * 2;
+      const rad = r % 2 === 0 ? 0.68 : 0.28;
+      if (r === 0) starShape.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else starShape.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    starShape.closePath();
+    const coronaGeo = toMergedNormalizedPart(
+      new THREE.ExtrudeGeometry(starShape, {
+        depth: 0.08,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        bevelSize: 0.025,
+        bevelThickness: 0.025,
+      })
+    );
+    coronaGeo.translate(0, 0, -0.04);
+    const orbCoreGeo = toMergedNormalizedPart(new THREE.SphereGeometry(0.36, 14, 12));
+    const orbHaloGeo = toMergedNormalizedPart(new THREE.TorusGeometry(0.56, 0.045, 6, 20));
+    const sculptedSunGeo = mergeGeometries([orbCoreGeo, coronaGeo, orbHaloGeo], false);
+    orbCoreGeo.dispose();
+    coronaGeo.dispose();
+    orbHaloGeo.dispose();
+
+    const sunPalette: readonly [number, number][] = [
+      [0xfef08a, 0xf59e0b], // Solar Gold
+      [0xfda4af, 0xe11d48], // Crimson Dwarf
+      [0x7dd3fc, 0x0284c7], // Cyan Giant
+    ];
+    ch14AstrolabeRig.add(new THREE.Mesh(astrolabeFrameGeo, astroGoldMat));
+    disposables.push(
+      plinthMergedGeo,
+      plinthMat,
+      studGeo,
+      studInst,
+      astrolabeFrameGeo,
+      astroGoldMat,
+      sculptedSunGeo
+    );
+    for (let s = 0; s < 3; s++) {
+      const [colHex, emHex] = sunPalette[s];
+      const sunMat = new THREE.MeshStandardMaterial({
+        color: colHex,
+        emissive: emHex,
+        emissiveIntensity: 1.55,
+        metalness: 0.25,
+        roughness: 0.16,
+      });
+      disposables.push(sunMat);
+      const ang = (s / 3) * Math.PI * 2;
+      const sunMesh = new THREE.Mesh(sculptedSunGeo, sunMat);
+      sunMesh.position.set(Math.cos(ang) * 4.12, s === 1 ? 0.18 : s === 2 ? -0.18 : 0, Math.sin(ang) * 4.12);
+      sunMesh.rotation.set(s * 0.4, -ang, 0.3);
+      ch14AstrolabeRig.add(sunMesh);
+    }
+    ch14AstrolabeRig.position.set(0, astroBaseY + 6.8, -10.5);
     group.add(ch14AstrolabeRig);
   }
 
@@ -2354,12 +3181,15 @@ export function buildBiome(
         const fz = playerPos ? playerPos.z : 5.5;
         ambientFauna.update(time, fx, fz);
 
-        for (let i = 0; i < updraftRings.length; i++) {
-          const r = updraftRings[i];
-          const t = (time * 0.65 + r.phase) % 1;
-          r.mesh.position.y = r.baseY + t * 5.2;
-          const sc = 0.72 + Math.sin(t * Math.PI) * 0.36;
-          r.mesh.scale.set(sc, sc, 1);
+        if (updraftRingInst && updraftRings.length > 0) {
+          const ringArr = updraftRingInst.instanceMatrix.array as Float32Array;
+          for (let i = 0; i < updraftRings.length; i++) {
+            const r = updraftRings[i];
+            const t = (time * 0.65 + r.phase) % 1;
+            const sc = 0.72 + Math.sin(t * Math.PI) * 0.36;
+            writeInstanceTRS(ringArr, i, r.x, r.baseY + t * 5.2, r.z, sc, 1, sc);
+          }
+          updraftRingInst.instanceMatrix.needsUpdate = true;
         }
 
         for (let i = 0; i < ch9VaneSpinners.length; i++) {

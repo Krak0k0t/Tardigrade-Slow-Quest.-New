@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Compass,
   Globe,
   RotateCcw,
   Shield,
@@ -25,6 +26,7 @@ interface TitleScreenProps {
   onOpenSettings: () => void;
   onChangeLanguage: (lang: LanguageCode) => void;
   onToggleMute: () => void;
+  onToggleGuideMode?: () => void;
 }
 
 interface TooltipWrapperProps {
@@ -160,6 +162,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = React.memo(({
   onOpenSettings,
   onChangeLanguage,
   onToggleMute,
+  onToggleGuideMode,
 }) => {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [rotiferCrawling, setRotiferCrawling] = useState(false);
@@ -410,6 +413,35 @@ export const TitleScreen: React.FC<TitleScreenProps> = React.memo(({
                 {settings.muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
               </button>
             </IconTooltipWrapper>
+
+            {/* 3b. Guide Mode Quick Toggle */}
+            {onToggleGuideMode && (
+              <IconTooltipWrapper
+                label={(saveState.guideMode ?? 'full') !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+              >
+                <button
+                  type="button"
+                  data-testid="title-btn-guide"
+                  disabled={isBusy}
+                  onMouseEnter={handleHover}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    audioEngine.playMenuClick('moss');
+                    onToggleGuideMode();
+                  }}
+                  aria-pressed={(saveState.guideMode ?? 'full') !== 'off'}
+                  aria-label={(saveState.guideMode ?? 'full') !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+                  title={(saveState.guideMode ?? 'full') !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+                  className={`${baseIconBtn} ${iconBtnSize} ${
+                    (saveState.guideMode ?? 'full') !== 'off'
+                      ? '!border-cyan-300/65 text-cyan-200'
+                      : 'text-emerald-100/60'
+                  }`}
+                >
+                  <Compass className="w-5 h-5" />
+                </button>
+              </IconTooltipWrapper>
+            )}
 
             {/* 4. Settings */}
             <IconTooltipWrapper label={t.settings}>

@@ -538,6 +538,307 @@
 - **Визуальная проверка (Desktop `1440x900` и Mobile `390x844` headless Chromium):** Подтверждена мгновенная загрузка до 100%, старт музыки с разных случайных треков (`Architect of the Silence` 6/7, `Cathedral Inside a Drop` 4/7, `0.5 mm Beneath the Dew` 3/7, `Tiny Steps on Giant Moss` 1/7, `Moonlit Petals of the Garden` 2/7, `Thunder Over Baron's Fur` 7/7), корректная посадка и рендер скульптурных манометров, свитка, бархата и HUD на Desktop и Mobile при `0` ошибок консоли.
 - **Проверка:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, `lint_applet` OK, 80/80 unit-тестов OK; цикл `start.txt` (18/18 проходов) полностью завершён.
 
+---
+
+# Цикл 5 — Оптимизация и ААА-скульптинг расширения (Главы 7–14) и систем ядра
+
+### [Цикл 5 | Волна 1 | Проход 1/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/gameLogic.ts`, `src/game/SceneEngine.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `gameLogic.ts` функция `evaluateThermalUpdraft` получила необязательный zero-GC scratch-буфер `out?: ThermalUpdraftResult` и `Number.isFinite`-защиту координат, устраняя 60Hz-аллокацию объекта `{ active, liftVelocity }` в главном цикле (включая главы 9, 10, 13 и все остальные главы без восходящих потоков).
+  - В `SceneEngine.ts` заведён предвыделенный `_thermalUpdraftScratch` (передаётся в `tick()` и `loadChapterBiome()`), а также предвычислено поле `cachedExitId` при загрузке главы вместо покадровой сборки шаблонной строки `` `exit_ch${chapter}` ``.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` (Vite build) OK, 81/81 unit-тестов OK; логика восходящих потоков, разделение React/Three.js, аудио-движок и управление полностью сохранены.
+
+### [Цикл 5 | Волна 1 | Проход 2/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/assets/ArchitectureAssets.ts`, `src/game/biomes.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `ArchitectureAssets.ts` статическая архитектура глав 7–14 консолидирована в батчи `InstancedMesh` и объединения геометрий (`mergeGeometries`): 6 корневых арок гл. 7 (`-5` draw calls), 3 венозные арки и 3 соборные дуги гл. 8 (`-4` draw calls), 5 стропил гл. 9 (`-4` draw calls), 4 ребра купола гл. 10 (`-3` draw calls), 2 сифона, 2 решётки конфорок и 2 свечения гл. 13 (`-3` draw calls с вынесенной константой `CH13_BURNER_X`), а также слияние 3 балок рамы окна гл. 14 (`-2` draw calls) с удалением промежуточных буферов.
+  - В `biomes.ts` массивы статических координат глав 7–13 (`CH7_RILL_COORDS`, `CH9_VANE_COORDS`, `CH9_CUP_OFFSETS`, `CH11_DAM_COORDS`, `CH12_HEARTH_COORDS`, `CH12_LENS_COORDS`, `CH13_VALVE_COORDS`) вынесены на уровень модуля; сегменты червя-моста гл. 8 (`-9` draw calls), флюгеры гл. 9 (`-15` draw calls), звёздный мост гл. 10 (`-4` draw calls), брёвна плотин гл. 11 (`-6` draw calls) и кольца астролябии гл. 14 (`-4` draw calls) переведены на слитую общую геометрию `toMergedNormalizedPart` + `mergeGeometries`, а для ледяных линз гл. 12 отключён `matrixAutoUpdate`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; коллизии, квесты, аудио и скульптурные ассеты полностью сохранены.
+
+### [Цикл 5 | Волна 1 | Проход 3/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/assets/NatureAssets.ts`, `src/game/biomes.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `NatureAssets.ts` добавлено межигровое модульное кэширование шаблонов геометрий (`cachedSporophyteTemplates`, `cachedFernTemplates`, `cachedMicroMushroomTemplate`, `cachedPineNeedleTemplate`) и функция очистки `disposeNatureAssetCaches()`, ускоряя переходы между главами 1–14 за счёт `.clone()` вместо повторной генерации кривых и `mergeGeometries`.
+  - В `biomes.ts` колонны и кольца восходящих потоков глав 9, 10, 13 (`THERMAL_UPDRAFT_COLUMNS`), подушки прыжковых росинок глав 7, 9, 11, 14 (`DEW_BOUNCE_PADS`) и тёплые очаги главы 12 переведены на `InstancedMesh` с zero-GC обновлением матрицы `writeInstanceTRS` в `update()`, а мелкие заклёпки `relic_tag` (гл. 6) и отверстия пуговицы `relic_ch12` (гл. 12) слиты через `mergeGeometries`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; логика потоков/подушек, аудио и визуал полностью сохранены.
+
+### [Цикл 5 | Волна 1 | Проход 4/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/SceneEngine.ts`, `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `SceneEngine.ts` добавлен вызов `disposeNatureAssetCaches()` внутри `dispose()` (совместно с `textureAssetCache.clearRuntimeCaches()`), гарантируя освобождение шаблонов геометрий из `NatureAssets.ts` при размонтировании движка; в цикле слежения камеры `!this.isResettingCamera` перенос таргета и камеры теперь пропускается при нулевом смещении игрока.
+  - В `models.ts` 32 отдельных меша когтей Старца (`elderLegs` — 8 лап × 4 когтя) объединены в парные шаблонные геометрии `leftClawsGeo` / `rightClawsGeo` (`-24` draw calls), в `updateVisualState` убрано вычисление `Math.sqrt` при `squashY === 1` и добавлен пропуск пересчёта Verlet-ткани плаща при `dt <= 0.0001`, а в `createSusyaModel` заменены замыкания `.forEach` на прямые циклы.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; биомеханика, Verlet-плащ, управление и аудио не затронуты.
+
+### [Цикл 5 | Волна 1 | Проход 5/18 | Инструкция: Super.txt §5 Аудит]
+- **Измененные файлы:** `src/components/RadialMenu.tsx`, `src/hooks/useInputMode.ts`, `src/game/assets/NatureAssets.ts`
+- **Суть правок и ожидаемый эффект:**
+  - Проведён полный аудит Волны 1 (`src/`): подтверждено `0` `any`, `0` отладочных `console.log`, полная нетронутость `audioEngine.ts` / `musicCatalog.ts` и сохранность всех `[x]` скульптурных ассетов в `object_catalog.md`.
+  - В `RadialMenu.tsx` убрана покадровая/пособытийная аллокация объекта `cursorRef.current` в `pointermove`, `Math.hypot` заменён на квадрат расстояния (`dx * dx + dy * dy < 484`), а `setHoveredId` вызывается только при фактической смене сектора.
+  - В `useInputMode.ts` устранена аллокация `{ x, y }` в `onMouseMove`, убран `Math.hypot`, а в активном режиме `'desktop'` пропускаются лишние проверки `detectIsPrimaryTouchDevice()` и `resolveNextInputMode`; в `NatureAssets.ts` сняты неиспользуемые внешние `export` с 5 внутренних генераторов геометрии при сохранении кэширования шаблонов.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK.
+
+### [Цикл 5 | Волна 1 | Проход 6/18 | Инструкция: 3D.txt]
+- **Измененные файлы:** `src/game/biomes.ts`, `src/game/assets/ArchitectureAssets.ts`, `object_catalog.md`
+- **Суть правок и ожидаемый эффект:**
+  - **Гл. 14 Астролябия Трёх Солнц и оконная рама (`biomes.ts`, `ArchitectureAssets.ts`):** пьедестал переработан на ступенчатый точёный профиль `LatheGeometry` с двойной опорой-коромыслом `TubeGeometry` и 12 латунными штифтами (`InstancedMesh`) с посадкой по `groundHeightAt(0, -10.5)`; кольца астролябии и светила переведены на фасочные кольца `ExtrudeGeometry`, точёную ось `LatheGeometry`, 12 градусных насечек и 3 скульптурных 6-лучевых короны звёзд; деревянная рама подоконника дополнена фасочными косяками/перемычкой/кронштейнами, изогнутым фрамужным переплётом `TubeGeometry`, латунными уголками и 18 заклёпками (`InstancedMesh`).
+  - **Гл. 8 Песчано-торфяной мост-червь (`biomes.ts` `ch8WormBridge`):** 10 сфер заменены на параметрического 26-кольцевого аннелида вдоль сплайна `CatmullRomCurve3` с приплюснутой верхней поверхностью для ходьбы, янтарным пояском-клителлумом `LatheGeometry`, торфяными береговыми насыпями и 48 щетинками-сетами (`InstancedMesh`, 1 draw call).
+  - В `object_catalog.md` отмечены `[x]` оба объекта Прохода 6/18.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; визуальная инспекция в headless Chromium (`1440x900`, Гл. 14 и Гл. 8) подтвердила 0 ошибок консоли, чёткую посадку пьедестала, колец, лучей звёзд, рамы и сегментов червя.
+
+### [Цикл 5 | Волна 2 | Проход 7/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/App.tsx`, `src/game/assets/PropAndTechAssets.ts`, `src/game/SceneEngine.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `App.tsx` из обработчиков диалогов (`openSusyaNode`, `openDialogueAtItem`) устранены оба оставшихся в UI-коде вызова `Math.hypot` с заменой на прямой `Math.sqrt(dx * dx + dz * dz)`.
+  - В `PropAndTechAssets.ts` добавлено модульное кэширование 14 скульптурных шаблонов геометрии (`getPropAssetTemplates`) с функцией очистки `disposePropAssetCaches()`, ускоряющее смену глав 1–14 (клонирование вместо пересчёта `LatheGeometry`/`ExtrudeGeometry`/`mergeGeometries`), а 3 фланца трубы увлажнителя в главах 6 и 13 слиты в единый буфер (`-2` draw calls).
+  - В `SceneEngine.ts` подключён вызов `disposePropAssetCaches()` в `dispose()`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; аудио, квесты, диалоги и 3D-детали пропов полностью сохранены.
+
+### [Цикл 5 | Волна 2 | Проход 8/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/assets/GlowEffectsAssets.ts`, `src/game/materials.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `GlowEffectsAssets.ts` все 6 орбитальных жемчужин и 6 кристаллов Храма Росы (`buildDewSanctuaryAsset`) объединены в два меша (`-10` draw calls на каждый портал), 3 группы ножек/манжеток и 3 группы шляпок/пластинок каждого грибного святилища (`buildGlowMushroomCluster`) слиты в единые `mergedStemsGeo` и `mergedCapsGeo` (`-10` draw calls на святилище, до `-60` на биом при сохранении реактивного `capGlowMat`), а перья-ориентиры (`buildFeatherLandmarks`) консолидированы в 2 общих меша (`-2` draw calls).
+  - В `materials.ts` в шейдере травы (`createSwayingGrassMaterial`) квадрат высоты стебля `vBladeTipSq` перенесён из фрагментного шейдера в вершинный, а в `updateWetness` добавлен порог отсечения избыточных записей в uniform при изменении `<= 0.0005`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; все силуэты, светлячки-грибы, реактивное свечение и шейдеры травы полностью сохранены.
+
+### [Цикл 5 | Волна 2 | Проход 9/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/clothPhysics.ts`
+- **Суть правок и ожидаемый эффект:**
+  - Устранены последние два вызова `Math.hypot` в runtime-коде (`createVerletCapeState`), заменены на прямые `Math.sqrt(...)`.
+  - В `stepVerletCape` добавлена полная `Number.isFinite`-защита параметров ветра, времени, парения, плавания, взмаха и струи росы, а в `solveConstraint` убран лишний вызов `Math.abs` на каждой итерации ограничений.
+  - В `createMossSilkCapeMesh` 6 металлических деталей броши/воротника/булавок (`claspBezel`, `claspLeafL/R`, `collarCord`, `pinL/R`) и 3 янтарных самоцвета слиты в 2 общих меша (`broochMetalMesh` и `broochGemsMesh`, `-7` draw calls на главном герое с полным освобождением в `dispose()`).
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 81/81 unit-тестов OK; симуляция Verlet-ткани и её силуэт полностью сохранены.
+
+### [Цикл 5 | Волна 2 | Проход 10/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/gameLogic.test.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `gameLogic.test.ts` добавлен тест №58 на zero-GC перегрузку `evaluateThermalUpdraft` с scratch-буфером `out` и устойчивость к `NaN`/`Infinity` координатам в главах 7–14.
+  - В `systems.test.ts` добавлены 2 новых теста: проверка инвариантов расстояний покоя `createVerletCapeState` и конечной стабильности `stepVerletCape` при `NaN` ветре/гравитации/скорости, а также проверка `computeCursorSteerDirection` на конечных векторах и нулевом фоллбэке.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK.
+
+### [Цикл 5 | Волна 2 | Проход 11/18 | Инструкция: Super.txt §5 Аудит]
+- **Измененные файлы:** `src/game/models.ts`, `src/game/textureCache.ts`
+- **Суть правок и ожидаемый эффект:**
+  - Проведён комплексный аудит Волны 2 по всему `src/`: подтверждено `0` `: any`/`as any`, `0` отладочных `console.log`, `0` вызовов `Math.hypot` в runtime-коде, полная неприкосновенность `audioEngine.ts` / `musicCatalog.ts` и сохранность всех `[x]` скульптурных ассетов в `object_catalog.md` и лор-текстов.
+  - В `models.ts` в методе `setPattern` добавлен ранний выход при совпадении `pattern === activePattern`, вынесены константные таблицы/векторы (`DORSAL_PATTERN_SPECS`, `BAND_PATTERN_POSITIONS`, `SPOT_PATTERN_POSITIONS`, `MOTHER_OF_PEARL_NORMAL_SCALE`, `PATTERN_NORMAL_SCALE`), 3–5 точек спинного узора слиты в единый буфер `activePatternGeo` через `mergeNormalizedParts` (`-2..-4` draw calls с корректной очисткой в `dispose()`), а замыкания `.forEach` в `setPattern` и `createFootprintPool` заменены на индексные циклы.
+  - В `textureCache.ts` метод `clearRuntimeCaches()` переведён с четырёх `.forEach`/`Object.values(...).forEach` на прямые циклы `for...of` и `for`, исключающие лишние замыкания при очистке кэша.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK.
+
+### [Цикл 5 | Волна 2 | Проход 12/18 | Инструкция: 3D.txt]
+- **Измененные файлы:** `src/game/biomes.ts`, `src/game/assets/ArchitectureAssets.ts`, `object_catalog.md`
+- **Суть правок и ожидаемый эффект:**
+  - **Гл. 12 Тающие ледяные линзы, латунный кран и сосулька (`biomes.ts` `ch12IceLenses`, `ArchitectureAssets.ts` гл. 12):** плоские октаэдры линз заменены на вогнуто-выпуклые оптические мениски `LatheGeometry` с фасками кристаллов, внутренним 6-лучевым ядром `ExtrudeGeometry` и ободом; кран установлен на точёный каменный постамент, переведён на изогнутую трубу `TubeGeometry` с резной латунной розеткой, резьбовым носиком и крестовым вентилем `ExtrudeGeometry`, а сосулька выполнена ребристым профилем `LatheGeometry` с каплей на кончике и 10 микрососульками (`InstancedMesh`).
+  - **Гл. 9 Флюгеры-анемометры и Гнездо ласточки (`biomes.ts` `ch9VaneSpinners`, `ArchitectureAssets.ts` гл. 9):** прямые шесты и коробочки заменены на точёную мачту `LatheGeometry` с крестом румбов, купольной втулкой, 4 изогнутыми кронштейнами `TubeGeometry`, вогнутыми полусферическими чашками `LatheGeometry` и фасочной стрелой-указателем `ExtrudeGeometry`; стропила заменены на фасочный профиль, а гнездо ласточки — на земляную чашу `LatheGeometry` с 18 переплетёнными изогнутыми прутьями `TubeGeometry` и 96 пушинками (`InstancedMesh`).
+  - В `object_catalog.md` отмечены `[x]` оба объекта Прохода 12/18.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK; визуальная инспекция в headless Chromium (`1440x900`, Гл. 12 и Гл. 9) подтвердила 0 ошибок консоли, чёткую посадку менисков, крана, сосульки, флюгеров и плетёного гнезда.
+
+### [Цикл 5 | Волна 3 | Проход 13/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/assets/ArchitectureAssets.ts`, `src/game/biomes.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `ArchitectureAssets.ts` статические лучи лунного света гл. 1/6 переведены на 3 `InstancedMesh` (`-6` draw calls, `matrixAutoUpdate = false`), спичечные мостки гл. 3 (`CH3_MATCH_SPOTS`) объединены в 3 `InstancedMesh` (`-9` draw calls), а кольца цепи жетона гл. 4 переведены в `InstancedMesh` (`-1` draw call) с заморозкой статических матриц `tagGrp`.
+  - В `biomes.ts` вынесены константные координаты `CH1_RILL_COORDS` и `CH2_BRIDGE_COORDS` на уровень модуля, в гл. 2 общая геометрия нитяного моста `bGeo` переиспользуется между всеми тремя мостами (`-2` лишних буфера), в гл. 5 подоконник Суши и кольцо/эмблема Трёх Солнц объединены в единые геометрии (`-2` draw calls), а для `ch6ClogRock` в гл. 6 отключён покадровый пересчёт `matrixAutoUpdate`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK; квесты, коллизии, аудио и скульптурные ассеты полностью сохранены.
+
+### [Цикл 5 | Волна 3 | Проход 14/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/SceneEngine.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `SceneEngine.ts` внутри `tick()` добавлены эпсилон-гарды сходимости (`1e-5` / `1e-4` / `1e-6`) для `scene.fog.density`, цвета и прозрачности `weatherFxMesh`, `vignettePass.uniforms` (`offset`, `darkness`), `bloomPass.strength` и `heroLight.color.lerp`, позволяющие пропускать лишние вычисления `Math.exp`/damp при установившемся состоянии среды.
+  - Обновление пула частиц `dewBoltMesh` при истечении переведено на zero-GC запись нулевой матрицы через `writeInstanceTRS(bArr, i, ...)`, а для активных болтов матрица записывается напрямую в `bArr` через `_dummy.matrix.toArray(bArr, i * 16)`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK.
+
+### [Цикл 5 | Волна 3 | Проход 15/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/hooks/useHudController.ts`, `src/components/DesktopHUD.tsx`, `src/components/MobileHUD.tsx`, `src/components/PauseVictoryModal.tsx`, `src/components/SettingsModal.tsx`
+- **Суть правок и ожидаемый эффект:**
+  - В `useHudController.ts` мемоизированы константные объекты виньетки (`VIGNETTE_STYLE_*`), `vignetteStyle`, `dialogueDragStyle`, `speakerColorStyle` и выборка `photoChallenges` для фоторежима.
+  - В `DesktopHUD.tsx` и `MobileHUD.tsx` перед ранним выходом фоторежима вынесены и мемоизированы (`useMemo`/`useCallback`) стили шкал влаги/энергии/терпения, проекции мировой подсказки, угла компаса росы и обработчики кнопок HUD, устраняющие пересоздание замыканий и стилей при 10Hz-обновлениях телеметрии.
+  - В `PauseVictoryModal.tsx` и `SettingsModal.tsx` массивы актов, уровней графики/сложности и режимов вынесены в модульные константы, добавлены `useMemo`/`useCallback` для дневника/вкладок и `ref`-стабилизация подписки на переназначение клавиш.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 84/84 unit-тестов OK.
+
+### [Цикл 5 | Волна 3 | Проход 16/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/gameLogic.ts`, `src/game/gameLogic.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `gameLogic.ts` усилены гарды на конечность/неотрицательность координат и временных шагов (`Number.isFinite` и границы) в `evaluateDewPadBounce`, `evaluateMicroClimate`, `evaluateThreeDropLayout`, `updateQuietHour`, `scheduleDenVisitor` и `collectMorningDew`.
+  - В `selectAmbientWhisper` фильтрация заменена на двухпроходный zero-GC поиск без промежуточного `.filter(...)` массива, а в `collectMorningDew` пул посетителей вынесен в модульную константу `DEN_VISITOR_POOL`.
+  - В `gameLogic.test.ts` добавлены 2 новых unit-теста (всего 86/86): проверка устойчивости `updateQuietHour`/`evaluateDewPadBounce`/`evaluateMicroClimate`/`evaluateThreeDropLayout` к `NaN`/отрицательным входам и проверка zero-GC гейтов `selectAmbientWhisper`.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 86/86 unit-тестов OK.
+
+### [Цикл 5 | Волна 3 | Проход 17/18 | Инструкция: Super.txt]
+- **Измененные файлы:** `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - Проведён финальный кодовый аудит всего `src/`: `0` `: any` / `as any`, `0` `console.log(`, `0` `Math.hypot(` в рантайме, `0` `.forEach(` во всех модулях кроме аудио (заморожено), проверены контракты `dispose()` в `SceneEngine.ts`, `biomes.ts`, `models.ts` и `textureCache.ts`.
+  - В `models.ts` добавлена защита `SHARED_CONTACT_SHADOW_GEO` в `NPC_SHARED_GEO_SET`, чтобы исключить случайное освобождение общей геометрии при пересоздании рига между главами.
+  - В `createTikhonRig` объединены статические под-меши `bodyGroup` по материалам (`cuticleDewMat`, `carapaceMat`, `foldMat`) с заморозкой матриц (`-29` draw calls на риге героя) без изменения геометрии, теней и анимации шарниров, а 7 `.forEach`-циклов заменены на индексные `for`-циклы.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 86/86 unit-тестов OK.
+
+### [Цикл 5 | Волна 3 | Проход 18/18 | Инструкция: 3D.txt]
+- **Измененные файлы:** `src/game/assets/ArchitectureAssets.ts`, `src/game/biomes.ts`, `src/game/assets/PropAndTechAssets.ts`, `object_catalog.md`
+- **Суть правок и ожидаемый эффект:**
+  - **Гл. 13 Чугунные решётки конфорок, медные U-сифоны и вентили плиты (`ArchitectureAssets.ts` гл. 13, `biomes.ts` `ch13ValveIndicators`):** простые торы заменены на 6-лучевые чугунные конфорочные пауки (`LatheGeometry` + `ExtrudeGeometry`), медные U-сифоны пересобраны на `TubeGeometry` с 6 гофрами, раструбами, шестигранными накидными гайками и донной сливной пробкой, а на позиции вентилей добавлены стационарные латунные корпуса-розетки и точёные барашки со стрелкой-указателем `ExtrudeGeometry`.
+  - **Гл. 10 Звёздный мост Умо, купол обсерватории и Подушки росы (`biomes.ts` `ch10StarBridgeReveal` / `DEW_BOUNCE_PADS`, `ArchitectureAssets.ts` гл. 10):** голый прямоугольник моста заменён на выгнутый арочный настил со снятой фаской, бортами, поперечными планками, 3 звёздными медальонами и 6 фонарями-стойками; рёбра купола переведены на двухпоясную бронзовую арку с косынками, опорными башмаками и ступенчатым кольцом окулуса; подушки росы получили профилированный мениск `LatheGeometry` и 6-лепестковую чашечку-чашелистик.
+  - По итогам визуальной инспекции в браузере в `PropAndTechAssets.ts` декоративные микровентили гл. 10 и гл. 13 смещены от оси моста Умо (`[0, -14]` -> `[-9.2, -14]`) и от конфорочных решёток гл. 13, чтобы исключить пересечение с геометрией квестовых построек.
+  - В `object_catalog.md` отмечены `[x]` оба финальных объекта Прохода 18/18.
+- **Проверка инвариантов:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` + `lint_applet` OK, 86/86 unit-тестов OK; визуальная инспекция в headless Chromium (`1440x900` для Гл. 13 и Гл. 10 + `390x844` мобильный HUD) подтвердила 0 ошибок/предупреждений консоли и чистую посадку моста, подушек росы, решёток, вентилей и сифонов.
+
+### [Цикл 1 | Проход 1/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/components/GameErrorBoundary.tsx`, `src/main.tsx`, `src/game/types.ts`, `src/game/gameLogic.ts`, `src/i18n/translations.ts`, `src/game/SceneEngine.ts`, `src/hooks/useHudController.ts`, `src/components/QuestTracker.tsx`, `src/components/DesktopHUD.tsx`, `src/components/MobileHUD.tsx`, `src/components/TitleScreen.tsx`, `src/components/PauseVictoryModal.tsx`, `src/App.tsx`, `src/game/gameLogic.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Защита от вылета в чёрный экран/82% загрузки посреди игры:** добавлен `GameErrorBoundary` в `src/main.tsx` для перехвата и безопасного восстановления UI без сброса сессии; в `App.tsx` внедрено восстановление активной игровой сессии через `sessionStorage` (`tardigrade_active_play_v1`), страховка `showLoadBar` watchdog-таймером и баннер `webglContextLost`; в `SceneEngine.ts` добавлен ранний рендер атмосферного фона до постройки биома (`renderSceneFrame()` на 74%), защитный `try/catch` вокруг `loadChapterBiome`/`compile` с гарантированным запуском `tick()`, а также callback `onContextLost`.
+  - **Полноценный режим «Проводник» (Guide Mode):** в `types.ts` и `SceneEngine.ts` добавлен расчёт относительного направления до цели `targetBearingRad`; в `gameLogic.ts` реализованы `formatRelativeDirection` и база подсказок «Что делать / Куда идти» (`getGuideStepAdvice`) для всех шагов глав 1–14; в `QuestTracker.tsx` добавлен компактный блок совета со стрелкой направления, расстоянием и кнопкой отключения/включения прямо на экране; добавлены быстрые кнопки переключения в меню (`TitleScreen`, `PauseVictoryModal`) и на экране (`DesktopHUD`, `MobileHUD`).
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 87/87 unit-тестов OK; визуальная проверка в headless Chromium (`1440x900`) подтвердила работу кнопок Guide Mode в меню и на экране, корректный вывод «What to do / Where to go», сохранение `playing`-состояния после перезагрузки страницы и 0 ошибок в консоли.
+
+### [Цикл 1 | Проход 2/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/gameLogic.ts`, `src/game/models.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Тяжёлая биомеханика походки и перенос веса (`gameLogic.ts`):** в `TikhonGaitPose` добавлены поля `comHeave`, `pelvisPitchLag`, `headRoll` и `dorsalSway` (с нулевыми GC-аллокациями через `createTikhonGaitPoseBuffer`); фазовый цикл всех 8 конечностей переведён с линейной синусоиды на асимметричную фазу «опора–перенос» (`stanceContact`, плантарфлексия толчка, раскрытие когтей перед постановкой лапы и последовательное сцепление с субстратом).
+  - **Противофаза груди/таза, горизонт головы и хромота на 7 лапах (`gameLogic.ts`, `models.ts`):** усилено противофазное скручивание переднего и заднего поясов (`dorsalTwist`), S-образный боковой сдвиг тергитов (`dorsalSway`), стабилизирующий контр-крен головы (`headRoll`) и хвостовой баланс (`caudalPivot`) в поворотах, а также реалистичный перенос центра тяжести при потере 3-й левой лапы (`legsCount < 8`).
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 88/88 unit-тестов OK; управление, хитбоксы, аудио и 3D-геометрия полностью сохранены.
+
+### [Цикл 1 | Проход 3/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/tactileFx.ts`, `src/game/gameLogic.ts`, `src/game/models.ts`, `src/game/SceneEngine.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Упругое приземление и импульсы окружения (`tactileFx.ts`, `SceneEngine.ts`, `models.ts`):** добавлен zero-GC пружинный интегратор `stepSquashSpring` (2 подшага стабильности), заменивший линейное затухание при прыжках, сворачивании в бочонок, порывах ветра и приземлениях на упругий отскок с перерегулированием; добавлены `HitStop`, `cameraShake` и `fovKick` для подушек росы, входа в восходящие потоки, тяжёлых приземлений (`impact > 0.72`) и выдержанных порывов Барона, а на риге Тихона усилена весовая компрессия задних пар лап (`pairLoadWeight`).
+  - **Тянущиеся передние клешни и щупальца у мха (`gameLogic.ts`, `models.ts`):** параметр `nearFood` передан в `computeTikhonGaitAndPose`, чтобы при сближении с мхом или каплями передняя пара лап заранее вытягивалась и выполняла хватательный/прощупывающий ритм когтями синхронно с ротовым аппаратом.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 89/89 unit-тестов OK; управление, сюжет, аудио и 3D-ассеты полностью сохранены.
+
+### [Цикл 1 | Проход 4/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/textureCache.ts`, `src/game/clothPhysics.ts`, `src/game/models.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Кэширование процедурных карт и `ImageBitmap` (`textureCache.ts`):** добавлен метод `getOrCreateCanvasTexture` на базе кэша `OffscreenCanvas` с опциональной фоновой подготовкой `ImageBitmap` и полной очисткой (`bmp.close()`) в `clearRuntimeCaches()`, исключающий дублирование GPU-текстур при повторном создании ассетов.
+  - **Влажность и аэродинамика Verlet-плаща (`clothPhysics.ts`, `models.ts`):** намокание (`wetness`) усиливает капиллярное сцепление, демпфирование микро-ряби и тяжесть свисания ткани, а также снижает шероховатость/усиливает лаковый блеск шёлка мха (`capeObj.material.roughness`, `clearcoat`); на сухом плаще усилен вихревой заворот внешних краёв в виражах (`vortexCurlY`) и добавлены zero-GC skip-связи (`c + 2`) для сохранения скульптурных складок.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 90/90 unit-тестов OK; аудио, управление и 3D-геометрия полностью сохранены.
+
+### [Цикл 1 | Проход 5/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Аудит биомеханики и чистоты кода Цикла 1 (`models.ts`):** проведена полная проверка проекта на соответствие строгим инвариантам: `0` `: any` / `as any`, `0` `console.log(`, `0` `Math.hypot(` в рантайме; 11 замыканий `.forEach(...)` внутри `createTikhonRig` (стилеты, щупальца, усики-цирри, 8 конечностей, 32 фаланги когтей, кольца и шипы криптобиоза, веки и пальцы Пузыря) заменены на индексные `for`-циклы без лишних аллокаций замыканий при сборке рига.
+  - **Иммунитет ассетов и аудио:** все скульптурные меши `LatheGeometry` / `TubeGeometry`, Verlet-плащ, многосуставная кинематика, Guide Mode, сценарный текст и аудиодвижок сохранены без упрощений и вмешательства в звук.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 90/90 unit-тестов OK.
+
+### [Цикл 1 | Проход 6/21 | Инструкция: 3D_Real.txt]
+- **Измененные файлы:** `object_catalog.md`, `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - В `object_catalog.md` добавлены 6 новых целевых ААА-задач на циклы 1–3, из которых в текущем проходе полностью переработаны первые 2 пункта без изменения прежних `[x]`-позиций.
+  - **Тихоходка Тихон (`createTikhonRig`):** на оба глаза добавлена выпуклая оптическая роговичная линза (`MeshPhysicalMaterial`, `ior: 1.48`, `clearcoat: 1.0`), на 8 конечностей добавлены суставные сухожильные перемычки `TubeGeometry` (`tendonBridgeGeo`) и тарзальные защитные щитки (`tarsalShieldGeo`), а вдоль боковых краёв тергитов размещены 56 конических сенсорных микро-щетинок `LatheGeometry` через единый `InstancedMesh` (1 draw call).
+  - **Улитка Умо и Дафния Дуня (`createNpcModel`):** для Умо перестроены волнистая мышечная подошва со слизистой кромкой `TubeGeometry`, фасочная радула `ExtrudeGeometry`, воротнички-глазницы `LatheGeometry` на стебельках и изогнутые нижние щупальца; для Дуни написан процедурный скульптор двустворчатого карапакса с рострумом (`sculptDunyaCarapaceGeometry`), добавлены `InstancedMesh` из 14 омматидий сложного глаза и 32 хитиновые щетинки края панциря.
+  - Проведена живая визуальная инспекция в headless Chromium (`1440x900`) — подтверждены чистый крупный план Тихона (глаза, роговица, лапки, щетинки), работа HUD и Guide Mode и 0 ошибок/предупреждений в консоли; оба объекта отмечены `[x]` в `object_catalog.md`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 90/90 unit-тестов OK; аудио, управление, физика, хитбоксы и прежние ассеты полностью сохранены.
+
+### [Цикл 1 | Проход 7/21 | Инструкция: Optimaze_Real.txt]
+- **Измененные файлы:** `src/game/SceneEngine.ts`
+- **Узкие места и правки:**
+  - **Исключение строковой конкатенации на тике путеводной нити (`SceneEngine.ts`):** строковый ключ `wpLastSig` заменён на числовые скалярные флаги (`wpLastQx`, `wpLastQz`, `wpLastId`), что убрало выделение строк в каждом кадре при пониженных эффектах.
+  - **Кэширование высоты рельефа цели навигации (`SceneEngine.ts`):** `groundHeightAt(wpTarget.x, wpTarget.z)` вычисляется один раз за кадр в `wpGroundY` и переиспользуется для `guideMarkerMesh` и `targetRingMesh`.
+  - **Нулевые GC-аллокации при обновлении меток миникарты (`SceneEngine.ts`):** добавлен двойной предварительно выделенный пул `minimapBlipSlotA`/`minimapBlipSlotB` и массивы `minimapBlipOutA`/`minimapBlipOutB` — при изменении меток React-мост получает переключённый буфер без выделения новых объектов в `emitHudSnapshot`.
+  - **Симметрия `dispose()` для материалов навигации и лучей (`SceneEngine.ts`):** добавлена очистка материалов `waypointTrailMesh.material` и `ambientMotesMesh.material` при размонтировании сцены.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 90/90 unit-тестов OK; аудио, управление, сценарий, 3D-ассеты Цикла 1 и плавная биомеханика полностью сохранены.
+
+### [Цикл 2 | Проход 8/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Непрерывный фазовый интегратор и инерция Пузырика (`models.ts`):** добавлены скалярные фазовые поля (`crownPhase`, `crownSpeed`, `haloPhase`) и демпфированное ускорение ресничных колёс — переход к речи и салюту больше не даёт резкого скачка угла вращения; мастакс получил асимметричную фазу сжатия-расширения с противофазными челюстями.
+  - **Перистальтика Умо, триподальная походка Гоши и асимметричный гребок Дуни (`models.ts`):** Умо получил мышечную волну подошвы с инерционным покачиванием раковины и сглаженным маятником фонаря (`lanternAngleZ`); у Дуни внедрён асимметричный цикл «мощный гребок антенн вверх — баллистическое парение» с запаздыванием локтей и раскрытием перистых султанов; у Гоши — истинная триподальная походка 6 ног (`L1-R2-L3` / `R1-L2-R3`) со сгибанием голени и запаздывающим трепетом внутренних крыльев; у Семёна — диагональная переступающая волна 8 лапок, качание свитка и движение пера при речи.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 90/90 unit-тестов OK; геометрия, аудио и управление сохранены без изменений.
+
+### [Цикл 2 | Проход 9/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/gameLogic.ts`, `src/game/models.ts`, `src/game/clothPhysics.ts`, `src/game/SceneEngine.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Водная волна позвоночника и гидродинамический гребок (`gameLogic.ts`):** при `swimWeight > 0` усилена нарастающая к хвосту S-волна тергитов (`swimWaveAmp`, `swimTwist`, `lateralSwim`); все 8 лап переведены на асимметричный брасс с широким мощным гребком назад (`powerDrive`) и обтекаемым прижатием лап на фазе возврата (`recoveryTuck`).
+  - **Аэродинамика планирования и килевой руль (`gameLogic.ts`, `models.ts`, `clothPhysics.ts`):** боковые перепонки планирования (`glideWingPivots`) получили крен по виражу (`wingBankRoll`) и тангаж по вертикальной скорости (`wingPitchTrim`), а хвостовой щиток (`caudalPivot`) работает как контр-руль и дорсовентральный плавник; Verlet-плащ усиливает подъёмную силу крыла на виражах и пускает бегущую волну в воде.
+  - **Водная рябь, брызги и мягкая посадка с планирования (`SceneEngine.ts`):** при входе в воду и активном плавании спавнятся масштабированные круги на воде и брызги (через скалярные таймеры без GC-аллокаций), а посадка с планирования смягчает ударный импульс и тряску камеры.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 91/91 unit-тестов OK; аудио, управление, сценарий и 3D-ассеты полностью сохранены.
+
+### [Цикл 2 | Проход 10/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/materials.ts`, `src/game/SceneEngine.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Единый мировой вектор ветра `uWind` (`materials.ts`, `SceneEngine.ts`):** добавлен uniform `uWind` (`THREE.Vector2`) и метод `updateWindVector(wx, wz)` на `MaterialBank`, синхронизирующий направление и порывы ветра между GLSL-шейдером травы/вай папоротников, Verlet-плащом Тихона, сенсорными усиками и порывами ветра Барона (`gustSurge`).
+  - **Гармония осадков, тумана и контрового силуэта (`materials.ts`, `SceneEngine.ts`):** дождевые капли и ветровые полосы в `weatherFxMesh` наклоняются и ускоряются синхронно с текущим вектором `curWindX`/`curWindZ`, плотность тумана мягко подтягивается при порывах, а в `applyBioRimShader` усилено разделение контрового освещения силуэта (`backRimMask`) от ночного фона.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 91/91 unit-тестов OK; аудио, управление, сценарий и 3D-ассеты Циклов 1–2 полностью сохранены.
+
+### [Цикл 2 | Проход 11/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/materials.ts`, `src/game/SceneEngine.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Живая кинетическая отдача флоры (`materials.ts`, `SceneEngine.ts`):** добавлен uniform `uPlayerWake` и расширен радиус отклонения травы/папоротников в `swaying-grass-aaa-v8`, а в `SceneEngine.ts` добавлен сглаженный скаляр `smoothedPlayerWake`, объединяющий скорость бега, импульс посадки/прыжка, жест приветствия и планирование — мягкие стебли упруго расступаются и светятся от прикосновения Тихона.
+  - **Реактивность квестов и Guide Mode (`systems.test.ts`):** добавлен автоматический тест #92, проверяющий все активные шаги `buildObjectiveChecklist` across all 14 chapters (`Ch 1–14`) на наличие выделенных двуязычных (`RU`/`EN`) подсказок в `getGuideStepAdvice` без деградации в общие фолбэки.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 92/92 unit-тестов OK; аудио, управление, сценарий и все 3D-ассеты полностью сохранены.
+
+### [Цикл 2 | Проход 12/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Глобальный аудит Цикла 2 (`src/` без `audioEngine.ts` и `*.test.ts`):** все оставшиеся 19 замыканий `.forEach(...)` в конструкторе NPC (`bubble`, `umo`, `lucy`, `semyon`, `gosha`, `fleas`, `elder` в `src/game/models.ts`) заменены на индексированные циклы `for` без аллокации замыканий.
+  - **Проверка чистоты кода:** во всём `src/` (кроме замороженного аудиодвижка и тестовых файлов) подтверждено **0** вхождений `.forEach(`, **0** `: any`, **0** `as any`, **0** `console.log(` и **0** `Math.hypot(`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 92/92 unit-тестов OK; аудио, управление, геометрия и анимации полностью сохранены.
+
+### [Цикл 2 | Проход 13/21 | Инструкция: 3D_Real.txt]
+- **Измененные файлы:** `object_catalog.md`, `src/game/materials.ts`, `src/game/assets/GlowEffectsAssets.ts`, `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Шейдер радиальной био-каустики (`materials.ts`):** `applyAnimatedWaterShader` дополнен радиальной интерференционной волной каустики (`aqRing` / `aqCaustic`), обновлены ключи `dew-shell-caustic-v2` и `lucy-caustic-v2`, а также экспортирован хелпер `applyBioCausticShader` на `MaterialBank`.
+  - **Семён и Гоша (`models.ts: createNpcModel`):** добавлены скульпторы `sculptSemyonPedipalpGeo` (хелатные 2-суставчатые педипальпы `TubeGeometry`), `sculptSemyonPlumoseBristleGeo` (изогнутый стержень с бородками + 18 щетинок гистеросомы в одном `InstancedMesh`), латунная перемычка очков у Семёна; у Гоши — `sculptGoshaElytronGeometry` с ветвящимися жилками, `sculptGoshaInnerWingGeometry` с жилкованием задних крыльев, изогнутые пальпы с сенсорной луковицей и шипы голеней.
+  - **Люся и Храм Росы (`models.ts`, `GlowEffectsAssets.ts`):** у Люси добавлена внутренняя преломляющая оболочка и волнистый мениск-воротничок с `applyBioCausticShader`, спиральная каустическая нить `TubeGeometry` и 12 орбитальных капель `LatheGeometry` через `InstancedMesh`; у Храма Росы — каустическая линза-чаша с шейдером, 2 спиральные каустические нити, капли на тычинках и 18 вращающихся микропризм росы (`InstancedMesh`).
+  - **Визуальная проверка (headless Chromium `1440x900`):** подтверждены чистый рендер сцены, Тихон, Пузырик, грибные святилища, HUD, Guide Mode и **0 ошибок / 0 предупреждений** в консоли; оба пункта Цикла 2 отмечены `[x]` в `object_catalog.md`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 92/92 unit-тестов OK; аудио, управление, физика и прежние `[x]`-ассеты полностью сохранены.
+
+### [Цикл 2 | Проход 14/21 | Инструкция: Optimaze_Real.txt]
+- **Измененные файлы:** `src/game/materials.ts`, `src/game/assets/GlowEffectsAssets.ts`
+- **Узкие места и правки:**
+  - **Общий кэш GLSL-программы для травы и папоротников (`materials.ts`):** из `customProgramCacheKey` для `swaying-grass-aaa-v8` убран неиспользуемый суффикс `${baseHex}` — теперь все оттенки травы и вай во всех 14 биомах переиспользуют одну скомпилированную WebGL-программу вместо компиляции дубликатов на каждый цвет.
+  - **Заморозка матриц и полная очистка GPU-буферов Храма Росы (`GlowEffectsAssets.ts`):** в `disposables` добавлен сам `InstancedMesh` `dewPrismInst` (освобождение буфера `instanceMatrix` при смене главы), а статические дочерние узлы внутри `exitSatellites` (`causticFilamentA`, `causticFilamentB`, `pearlsMesh`, `shardsMesh`, `dewPrismInst`), `exitSkyBeam` (`innerSpire`) и `exitPulseRing` (`innerPulse`) переведены на `matrixAutoUpdate = false`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 92/92 unit-тестов OK; аудио, управление, сценарий и все 3D-ассеты Циклов 1–2 полностью сохранены.
+
+### [Цикл 3 | Проход 15/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/gameLogic.ts`, `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Живая мимика и моргание Тихона (`gameLogic.ts: computeTikhonFaceExpression`):** симметричное моргание заменено на асимметричный биологический цикл (быстрое закрытие 32% / мягкое раскрытие 68%) с редким спокойным двойным морганием на каждом 5-м цикле; скачкообразные саккады глаз сглажены кубической баллистической кривой на первых 14% шага.
+  - **Рассинхронизированные веки и dt-демпфирование взгляда NPC (`models.ts: animateNpcModel`):** вычисление `npcDt` поднято до поворота корпуса и слежения глаз, поворот корпуса к Тихону переведён на экспоненциальное dt-сглаживание, а каждому виду NPC заданы уникальные период и фаза асимметричного моргания.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 92/92 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 16/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/cameraMath.ts`, `src/game/SceneEngine.ts`, `src/game/systems.test.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Скоростное дыхание FOV камеры (`cameraMath.ts: computeDynamicFovTarget`, `SceneEngine.ts`):** бинарное расширение FOV (`isMoving ? 1.5 : 0`) заменено на плавную ease-out кривую от реальной скорости движения `this.lastMoveSpeed` (до `+2.6°`) плюс аэродинамическое раскрытие при планировании (`+2.4°`), сохраняя сжатие в тун-состоянии (`-3.2°`) и желе (`-1.8°`) с жёстким безопасным диапазоном `[28°, 74°]`.
+  - **Мягкое обтекание рельефа с упреждением подъёма (`cameraMath.ts: computeCameraFloorClearanceY`, `SceneEngine.ts`):** резкий clamp высоты камеры над кочками мха заменён на экспоненциальное демпфирование подъёма с упреждением крутизны склона (`prevCamFloorY`, сбрасывается на смене главы) и жёстким нижним порогом анти-клиппинга.
+  - **Юнит-тест #93 (`systems.test.ts`):** покрывает масштабирование FOV по скорости/планированию, сжатие в тун/желе, мягкое демпфирование и упреждение рельефа.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 93/93 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 17/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/materials.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Баланс PBR-поверхности и света на рельефе (`applyTerrainDappleShader`, `terrain-dapple-v8`):** смягчены чрезмерно тёмные тени под кронами (`mix(0.78, 1.15)` -> `mix(0.86, 1.18)`), добавлен тёплый изумрудный отскок мха в световых пятнах, а каустика прибрежных глав перебалансирована в более чистый аква-мятный оттенок с мягким высветлением гребней (`mix(0.92, 1.10)`).
+  - **Разделение влажных впадин и сухих гребней:** через `vTerrainWorldN.y` добавлен расчёт `tFlatness` / `tWetFilm` — пологие низины получают влажную плёнку и более низкий roughness, а крутые склоны и камни сохраняют матовую фактуру без пластикового блеска.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 93/93 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 18/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** `src/game/models.ts`
+- **Суть правок и ожидаемый эффект:**
+  - **Живая локомоция фоновой микро-фауны (`createAmbientMicroFauna`):**
+    - **`hop` (коллемболы, блохи):** вместо линейного синусоидального отскока реализован баллистический цикл — 22% присед-подготовка (сжатие по Y и наклон вперёд) + 78% параболический полёт с вытягиванием в воздухе, сменой угла тангажа от взлёта к посадке и мягким боковым креном.
+    - **`roll` (колонии вольвокса):** плавучее многоосевое вращение с прецессией по Z, мягким двухчастотным дрейфом по высоте и лёгким дыхательным сжатием/расширением оболочки.
+    - **`glide` (инфузории и чешуйницы):** винтообразное/змеевидное покачивание по рысканью (`rotation.y`), крен при скольжении (`rotation.z`) и мягкий вертикальный ритм без единой аллокации памяти.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 93/93 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 19/21 | Инструкция: Super_Real.txt]
+- **Измененные файлы:** проектный аудит без лишних правок
+- **Результаты аудита:**
+  - По всему каталогу `src/` (кроме `audioEngine.ts` и `*.test.ts`): **0** вызовов `.forEach(`, **0** `: any`, **0** `as any`, **0** `console.log(`, **0** `Math.hypot(`.
+  - Проверка горячих циклов `SceneEngine.ts`, `models.ts`, `clothPhysics.ts`, `biomes.ts`: все временные `THREE.Vector3`/`Color`/`Euler` вынесены в модульные scratch-переменные, конструкторы и one-time генераторы `LatheGeometry`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 93/93 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 20/21 | Инструкция: 3D_Real.txt]
+- **Измененные файлы:** `src/game/assets/NatureAssets.ts`, `src/game/materials.ts`, `src/game/assets/GlowEffectsAssets.ts`, `src/game/SceneEngine.ts`, `src/App.tsx`, `object_catalog.md`
+- **Что улучшено:**
+  - **Объёмные микро-подушки мха (`NatureAssets.ts: cloneCachedMossPatchGeometry`):** плоский 2×2 квадрат заменён на скульптурную 6×6 подушку с плавным краем и 3 перекрывающимися вторичными кочками мха (единый объединённый меш, 0 лишних draw calls).
+  - **Прибрежная каустическая рябь (`materials.ts: terrain-dapple-v9`):** добавлен высотный пояс концентрической каустической ряби `shoreCaustic` на влажных берегах/впадинах.
+  - **Корона капель росы и объёмные лучи (`GlowEffectsAssets.ts`, `SceneEngine.ts`, `App.tsx`):** в каждом грибном кластере добавлены 5 скульптурных капель росы `LatheGeometry` по кромке подушки; добавлен `InstancedMesh` объёмных лучей с мягким Fresnel-краем (`max(..., 0.0001)` для WebGL-портативности) и вертикальным затуханием в GLSL `ShaderMaterial`; полоска загрузки поднята на `bottom-20`, чтобы не перекрывать нижнюю панель умений при затухании.
+- **Визуальная проверка (headless Chromium):** проверены оба вьюпорта `1440×900` и `390×844` (`?autostart=1`); резкие края конусов полностью устранены, рельеф/мох/грибы/роса/HUD чистые, **0 ошибок и 0 предупреждений** в консоли. Оба финальных пункта Цикла 3 отмечены `[x]` в `object_catalog.md`.
+- **Проверка инвариантов:** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` OK, `compile_applet` OK, 93/93 unit-тестов OK; аудио, управление и все 3D-ассеты полностью сохранены.
+
+### [Цикл 3 | Проход 21/21 | Инструкция: Optimaze_Real.txt]
+- **Измененные файлы:** `src/game/assets/NatureAssets.ts`
+- **Узкие места и финальные правки:**
+  - **Заморозка матриц моховых подушек (`NatureAssets.ts`):** для статического `InstancedMesh` `mossInst` (120–190 скульптурных подушек) добавлены `mossInst.updateMatrix()` и `mossInst.matrixAutoUpdate = false`, исключающие лишние покадровые пересчёты матриц.
+  - **Финальная проверка GPU-ресурсов и чистоты:** подтверждены полная симметрия `dispose()` для `lightShaftsMesh`, `dewPrismInst`, `mergedCrownDewGeo`, отсутствие лишних аллокаций в `RAF`, `0` ошибок в `tsc --noEmit --noUnusedLocals --noUnusedParameters`, `lint_applet` и `compile_applet`, **93/93** зелёных unit-теста.
+- **Финальная проверка в браузере (headless Chromium, `1440×900`):** проверены стартовый экран и геймплей (`?autostart=1`) — плавная загрузка, чистая каустика и мягкие лучи, работающий `Guide: On` с кнопками отключения на карточке целей, в верхней панели и в главном меню; **0 ошибок и 0 предупреждений** в консоли. Все пункты `object_catalog.md` имеют статус `[x]`.
+
+
 
 
 

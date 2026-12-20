@@ -10,11 +10,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMaterialBankAsync, MaterialBank } from './materials';
 import { textureAssetCache } from './textureCache';
 import { createFootprintPool, createTikhonRig, FootprintPool, TikhonRig } from './models';
+import { disposeNatureAssetCaches } from './assets/NatureAssets';
+import { disposePropAssetCaches } from './assets/PropAndTechAssets';
 import { buildBiome, BuiltBiome, WORLD_PLAYABLE_LIMIT, WorldInteractable } from './biomes';
 import { audioEngine } from './audioEngine';
 import {
   createTactileFxSampleBuffer,
   createTactileFxState,
+  SquashSpringState,
+  stepSquashSpring,
   stepTactileFx,
   TactileFxState,
   triggerCameraShake,
@@ -48,8 +52,10 @@ import {
 } from './gameLogic';
 import {
   clampPanTarget,
+  computeCameraFloorClearanceY,
   computeCameraRelativeMove,
   computeCursorSteerDirection,
+  computeDynamicFovTarget,
   getResponsiveCameraConfig,
   isShortClick,
   ResponsiveCameraConfig,
@@ -227,6 +233,7 @@ export interface EngineCallbacks {
   onQuietHourComplete?: () => void;
   onChaoticEraSurvived?: () => void;
   onLoadProgress?: (progress: { percent: number; stage: string; ready: boolean }) => void;
+  onContextLost?: (lost: boolean) => void;
 }
 
 // Pre-allocated scratch math helpers (Zero-GC in animation loop)
@@ -293,6 +300,7 @@ const _microClimateScratch: { kind: MicroClimateKind; drainFactor: number } = {
   kind: 'neutral',
   drainFactor: 1,
 };
+const _thermalUpdraftScratch = { active: false, liftVelocity: 0 };
 const _modsResultScratch = {
   speedMultiplier: 1,
   moistureDrainRate: 0,
@@ -491,6 +499,7 @@ export class SceneEngine {
   private fireflyMesh: THREE.InstancedMesh;
   private fireflyData: { bx: number; by: number; bz: number; phase: number; speed: number; radius: number; wasVisible: boolean }[] = [];
   private fireflyTime = 0;
+  private lightShaftsMesh: THREE.InstancedMesh | null = null;
 
   // Proposal #2/#3: Single-draw-call Biome Weather InstancedMesh (rain / mist / wind / heat / calm)
   private weatherFxMesh: THREE.InstancedMesh;
@@ -544,6 +553,7 @@ export class SceneEngine {
   private smoothedTurnRate = 0;
   private isGrounded = true;
   private squashY = 1.0;
+  private squashSpring: SquashSpringState = { value: 1.0, velocity: 0 };
   private landingImpulse = 0;
   private distanceTraveled = 0;
   private clickTargetPos = new THREE.Vector3();
@@ -570,6 +580,11 @@ export class SceneEngine {
   private smoothedWetness = 0.25;
   private weather: WeatherCondition = 'calm';
   private weatherFront: WeatherFront = 'dew';
+  private curWindX = 0.4;
+  private curWindZ = -0.25;
+  private smoothedPlayerWake = 0;
+  private lastMoveSpeed = 0;
+  private prevCamFloorY = Number.NaN;
   private targetFogDensity = 0.015;
   private targetWeatherColor: THREE.Color = _weatherColCalm;
   private targetWeatherOpacity = 0.24;
@@ -582,7 +597,9 @@ export class SceneEngine {
   private quietHourRings: THREE.Mesh[] = [];
   private simTime = 0;
   private frameCounter = 0;
-  private wpLastSig = '';
+  private wpLastQx = NaN;
+  private wpLastQz = NaN;
+  private wpLastId = '';
   private lastGuideMarkerHex = -1;
   private lastTargetRingHex = -1;
   private lastSanctuaryLightHex = -1;
@@ -595,16 +612,24 @@ export class SceneEngine {
   private cachedNearbyPrompt: HudSnapshot['nearbyPrompt'] = null;
   private cachedWorldPromptPos: WorldPromptScreenPos | null = null;
   private cachedEdgeArrow: EdgeArrow | null = null;
+  private readonly minimapBlipSlotA: MinimapBlip[] = Array.from({ length: 14 }, () => ({ dx: 0, dz: 0, kind: 'droplet' }));
+  private readonly minimapBlipSlotB: MinimapBlip[] = Array.from({ length: 14 }, () => ({ dx: 0, dz: 0, kind: 'droplet' }));
+  private minimapBlipOutA: MinimapBlip[] = [];
+  private minimapBlipOutB: MinimapBlip[] = [];
+  private minimapBlipFlip = false;
   private cachedMinimapBlips: MinimapBlip[] = [];
   private lastHudPatiencePct = 0;
   private lastHudChapProg = -1;
   private lastHudQhPct = -1;
   private lastHudEvapRatio = -1;
+  private cachedExitId = 'exit_ch1';
   private cachedExitReady = false;
   private prevExitReady = false;
   private exitReadyDirty = true;
   private lastExitReadyCheck = 0;
   private stepAudioCooldown = 0;
+  private wasSwimming = false;
+  private swimWakeCooldown = 0;
   private patienceTimer = 0;
   private baronGustTimer = 14;
   private baronGustWarning = false;
@@ -1015,6 +1040,75 @@ export class SceneEngine {
     if (this.fireflyMesh.instanceColor) this.fireflyMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.fireflyMesh);
 
+    // Volumetric sun/moon light shafts (single-draw-call InstancedMesh with soft Fresnel & vertical fade)
+    const shaftCount = this.isMobileDevice ? 4 : 6;
+    const shaftGeo = new THREE.CylinderGeometry(0.55, 2.75, 20.0, 20, 1, true);
+    const shaftMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(0x9eeeff) },
+        uOpacity: { value: this.isSoftwareGl ? 0.085 : 0.11 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          #ifdef USE_INSTANCING
+            vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+            vec3 worldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+          #else
+            vec4 worldPos = modelMatrix * vec4(position, 1.0);
+            vec3 worldNormal = normalize(mat3(modelMatrix) * normal);
+          #endif
+          vec4 mvPos = viewMatrix * worldPos;
+          vViewNormal = normalize(mat3(viewMatrix) * worldNormal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+        void main() {
+          float edgeSoft = max(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 0.0001);
+          edgeSoft = pow(edgeSoft, 2.6);
+          float vertFade = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+          float shimmer = 0.82 + 0.18 * sin(uTime * 0.42 + vUv.y * 5.0 + vUv.x * 6.2831);
+          float alpha = edgeSoft * vertFade * shimmer * uOpacity;
+          if (alpha < 0.002) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    const shaftInst = new THREE.InstancedMesh(shaftGeo, shaftMat, shaftCount);
+    shaftInst.frustumCulled = false;
+    const sDummy = new THREE.Object3D();
+    for (let i = 0; i < shaftCount; i++) {
+      const ang = (i / shaftCount) * Math.PI * 2 + 0.65;
+      const dist = 10.5 + (i % 3) * 5.0;
+      sDummy.position.set(Math.cos(ang) * dist, 8.2, Math.sin(ang) * dist - 2.5);
+      sDummy.rotation.set(0.16, ang * 0.35, -0.32);
+      const sc = 0.9 + (i % 3) * 0.28;
+      sDummy.scale.set(sc, 1.0, sc);
+      sDummy.updateMatrix();
+      shaftInst.setMatrixAt(i, sDummy.matrix);
+    }
+    shaftInst.instanceMatrix.needsUpdate = true;
+    shaftInst.matrixAutoUpdate = false;
+    shaftInst.updateMatrix();
+    this.lightShaftsMesh = shaftInst;
+    this.scene.add(shaftInst);
+
     // Biome Weather FX (single-draw-call InstancedMesh around camera/player, sculpted tapered droplet Lathe)
     const wCount = this.isMobileDevice ? 48 : 80;
     const wGeo = new THREE.LatheGeometry(
@@ -1311,13 +1405,19 @@ export class SceneEngine {
       this.scene.add(this.targetRingMesh);
 
       this.callbacks.onLoadProgress?.({ percent: 74, stage: 'hero_rig', ready: false });
+      // Render an early atmospheric sky/hero backdrop before biome construction so the viewport isn't raw black void
+      this.renderSceneFrame();
       this.callbacks.onLoadProgress?.({ percent: 82, stage: 'biome_world', ready: false });
       await this.yieldFrame();
       if (this.disposed) return;
 
       const activeSave = this.pendingExternalState?.saveState ?? initialSave;
       this.saveState = activeSave;
-      this.loadChapterBiome(activeSave.chapter);
+      try {
+        this.loadChapterBiome(activeSave.chapter);
+      } catch {
+        // Fallback: still allow loop & camera to run if biome assets hit a transient WebGL error
+      }
 
       if (!this.isSoftwareGl && !this.isMobileDevice) {
         this.callbacks.onLoadProgress?.({ percent: 92, stage: 'shader_compile', ready: false });
@@ -1333,7 +1433,11 @@ export class SceneEngine {
           ]);
           if (this.disposed) return;
         } else {
-          this.renderer.compile(this.scene, this.camera);
+          try {
+            this.renderer.compile(this.scene, this.camera);
+          } catch {
+            // ignore transient shader warmup errors
+          }
         }
       }
 
@@ -1352,7 +1456,10 @@ export class SceneEngine {
       this.tick();
     } catch {
       if (!this.disposed) {
+        this.isReady = true;
         this.callbacks.onLoadProgress?.({ percent: 100, stage: 'ready', ready: true });
+        this.lastFrameTime = performance.now();
+        this.tick();
       }
     }
   }
@@ -1466,9 +1573,12 @@ export class SceneEngine {
     this.scene.add(this.biome.group);
     this.activeChapterRendered = chapter;
     this.activeWorldSeedRendered = seed;
-    this.wpLastSig = '';
+    this.wpLastId = '';
+    this.wpLastQx = NaN;
+    this.wpLastQz = NaN;
     this.lastSanctuaryLightHex = -1;
     this.lastShadowSnapX = Infinity;
+    this.prevCamFloorY = Number.NaN;
     this.cachedExitReady = isChapterExitReady(this.saveState);
     this.prevExitReady = this.cachedExitReady;
     this.exitReadyDirty = false;
@@ -1577,10 +1687,12 @@ export class SceneEngine {
       _microClimateScratch
     );
     this.currentMicroClimate = spawnMicro.kind;
+    this.cachedExitId = `exit_ch${chapter}`;
     this.inThermalUpdraft = evaluateThermalUpdraft(
       chapter,
       this.playerPos.x,
-      this.playerPos.z
+      this.playerPos.z,
+      _thermalUpdraftScratch
     ).active;
     this.frostChillActive = isFrostColdExposure(
       chapter,
@@ -1883,6 +1995,8 @@ export class SceneEngine {
     this.playerVelY = this.isTun ? 7.2 : 6.4;
     this.isGrounded = false;
     this.squashY = 1.24;
+    this.squashSpring.value = 1.24;
+    this.squashSpring.velocity = 2.6;
     if (this.saveState.character === 'bubble' && !this.isTun) {
       this.playerPos.x = THREE.MathUtils.clamp(
         this.playerPos.x + Math.sin(this.playerYaw) * 1.15,
@@ -1916,6 +2030,8 @@ export class SceneEngine {
     } else {
       this.squashY = this.isTun ? 0.84 : 1.12;
     }
+    this.squashSpring.value = this.squashY;
+    this.squashSpring.velocity = this.isTun ? -2.2 : 2.1;
     const shakeScale = this.settings.reducedEffects ? 0.3 : 1.0;
     triggerHitStop(this.tactileFx, this.isTun ? 0.032 : 0.024, 0.28);
     triggerCameraShake(this.tactileFx, (this.isTun ? 0.2 : 0.14) * shakeScale, this.isTun ? 18 : 24);
@@ -1936,6 +2052,8 @@ export class SceneEngine {
     this.isJelly = !this.isJelly;
     if (this.isJelly) this.isTun = false;
     this.squashY = this.isJelly ? 1.15 : 0.92;
+    this.squashSpring.value = this.squashY;
+    this.squashSpring.velocity = this.isJelly ? 1.8 : -1.4;
     const shakeScale = this.settings.reducedEffects ? 0.3 : 1.0;
     triggerCameraShake(this.tactileFx, 0.12 * shakeScale, 15);
     triggerFovKick(this.tactileFx, this.isJelly ? -1.4 : 0.9);
@@ -2521,6 +2639,7 @@ export class SceneEngine {
   private onContextLost = (e: Event) => {
     e.preventDefault();
     this.contextLost = true;
+    this.callbacks.onContextLost?.(true);
   };
 
   private onContextRestored = () => {
@@ -2533,6 +2652,7 @@ export class SceneEngine {
       this.loadChapterBiome(this.activeChapterRendered);
     }
     this.renderSceneFrame();
+    this.callbacks.onContextLost?.(false);
   };
 
   private sampleComposerBlankFrame(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
@@ -2776,6 +2896,15 @@ export class SceneEngine {
     const isSwimming =
       this.screenState === 'playing' &&
       isAquaticZone(this.saveState.chapter, this.playerPos.x, this.playerPos.z, this.isJelly);
+    if (isSwimming && !this.wasSwimming) {
+      this.spawnDewRipple(this.playerPos.x, this.playerPos.y + 0.06, this.playerPos.z, 3.4, 0.8);
+      this.spawnBurst(this.playerPos, 6);
+      this.swimWakeCooldown = 0.28;
+    }
+    this.wasSwimming = isSwimming;
+    if (this.swimWakeCooldown > 0) {
+      this.swimWakeCooldown = Math.max(0, this.swimWakeCooldown - dt);
+    }
     _wetnessParamsScratch.chapter = this.saveState.chapter;
     _wetnessParamsScratch.weather = this.weather;
     _wetnessParamsScratch.microClimate = this.currentMicroClimate;
@@ -2785,7 +2914,13 @@ export class SceneEngine {
     this.smoothedWetness = THREE.MathUtils.damp(this.smoothedWetness, targetWetness, 4.5, dt);
     this.mats.updateWetness(this.smoothedWetness);
     const sonarWaveProgress = this.waterSenseTimer > 0 ? 1 - this.waterSenseTimer / 3.2 : 0;
-    this.mats.updatePlayerInteraction(this.playerPos, sonarWaveProgress);
+    const rawWake =
+      Math.min(0.65, this.lastMoveSpeed / 7.5) +
+      this.landingImpulse * 0.95 +
+      (this.actionGesture !== 'none' ? 0.65 : 0) +
+      (this.glideHolding ? 0.4 : 0);
+    this.smoothedPlayerWake = THREE.MathUtils.damp(this.smoothedPlayerWake, Math.min(1.5, rawWake), 7.5, dt);
+    this.mats.updatePlayerInteraction(this.playerPos, sonarWaveProgress, this.smoothedPlayerWake);
 
     // Dynamic Resolution Scaling (DRS) on capable GPUs to keep 60fps silky
     this.rollingFrameMs = this.rollingFrameMs * 0.92 + rawDt * 1000 * 0.08;
@@ -2837,7 +2972,7 @@ export class SceneEngine {
         this.spawnDewRipple(this.biome.exitPoint.x, this.biome.exitPoint.y + 0.16, this.biome.exitPoint.z, 5.2, 1.05);
       }
       this.prevExitReady = exitReady;
-      const isExitHovered = this.hoveredItemId === `exit_ch${this.saveState.chapter}`;
+      const isExitHovered = this.hoveredItemId === this.cachedExitId;
       this.biome.exitSatellites.rotation.y += dt * (exitReady ? 0.95 : 0.32);
       this.biome.exitSatellites.position.y = 1.24 + Math.sin(this.simTime * 1.8) * 0.08;
       this.biome.exitCoreMat.emissiveIntensity =
@@ -2945,12 +3080,31 @@ export class SceneEngine {
       }
 
       // Smoothly damp biome fog density, weather particles, and cinematic vignette/bloom post-processing harmony
+      const gustFogBoost = this.baronGustActiveTimer > 0 ? 1.18 : this.baronGustWarning ? 1.07 : 1.0;
+      const desiredFog = this.targetFogDensity * gustFogBoost;
       if (this.scene.fog instanceof THREE.FogExp2) {
-        this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, this.targetFogDensity, 2.8, dt);
+        const fogDiff = this.scene.fog.density - desiredFog;
+        if (fogDiff > 1e-5 || fogDiff < -1e-5) {
+          this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, desiredFog, 2.8, dt);
+        } else if (this.scene.fog.density !== desiredFog) {
+          this.scene.fog.density = desiredFog;
+        }
       }
       const wMat = this.weatherFxMesh.material as THREE.MeshBasicMaterial;
-      wMat.color.lerp(this.targetWeatherColor, 1 - Math.exp(-3.2 * dt));
-      wMat.opacity = THREE.MathUtils.damp(wMat.opacity, this.targetWeatherOpacity, 3.2, dt);
+      const wDr = wMat.color.r - this.targetWeatherColor.r;
+      const wDg = wMat.color.g - this.targetWeatherColor.g;
+      const wDb = wMat.color.b - this.targetWeatherColor.b;
+      if (wDr * wDr + wDg * wDg + wDb * wDb > 1e-6) {
+        wMat.color.lerp(this.targetWeatherColor, 1 - Math.exp(-3.2 * dt));
+      } else if (!wMat.color.equals(this.targetWeatherColor)) {
+        wMat.color.copy(this.targetWeatherColor);
+      }
+      const wOpDiff = wMat.opacity - this.targetWeatherOpacity;
+      if (wOpDiff > 0.0005 || wOpDiff < -0.0005) {
+        wMat.opacity = THREE.MathUtils.damp(wMat.opacity, this.targetWeatherOpacity, 3.2, dt);
+      } else if (wMat.opacity !== this.targetWeatherOpacity) {
+        wMat.opacity = this.targetWeatherOpacity;
+      }
 
       if (this.vignettePass) {
         const reduced = this.settings.reducedEffects;
@@ -2974,8 +3128,22 @@ export class SceneEngine {
                 : 0.94;
         const offsetU = this.vignettePass.uniforms['offset'];
         const darkU = this.vignettePass.uniforms['darkness'];
-        if (offsetU) offsetU.value = THREE.MathUtils.damp(Number(offsetU.value), targetOffset, 4.5, dt);
-        if (darkU) darkU.value = THREE.MathUtils.damp(Number(darkU.value), targetDarkness, 4.5, dt);
+        if (offsetU) {
+          const curO = Number(offsetU.value);
+          if (Math.abs(curO - targetOffset) > 0.0005) {
+            offsetU.value = THREE.MathUtils.damp(curO, targetOffset, 4.5, dt);
+          } else if (curO !== targetOffset) {
+            offsetU.value = targetOffset;
+          }
+        }
+        if (darkU) {
+          const curD = Number(darkU.value);
+          if (Math.abs(curD - targetDarkness) > 0.0005) {
+            darkU.value = THREE.MathUtils.damp(curD, targetDarkness, 4.5, dt);
+          } else if (curD !== targetDarkness) {
+            darkU.value = targetDarkness;
+          }
+        }
       }
       if (this.bloomPass) {
         const qBase = this.settings.graphics === 'cinematic' ? 0.6 : 0.46;
@@ -2983,7 +3151,11 @@ export class SceneEngine {
         const targetBloom = this.settings.reducedEffects
           ? 0.24
           : qBase + chapBoost + (this.chaoticEraActive ? 0.12 : 0) + (this.cachedExitReady ? 0.06 : 0);
-        this.bloomPass.strength = THREE.MathUtils.damp(this.bloomPass.strength, targetBloom, 4.0, dt);
+        if (Math.abs(this.bloomPass.strength - targetBloom) > 0.0005) {
+          this.bloomPass.strength = THREE.MathUtils.damp(this.bloomPass.strength, targetBloom, 4.0, dt);
+        } else if (this.bloomPass.strength !== targetBloom) {
+          this.bloomPass.strength = targetBloom;
+        }
       }
 
       // Animate interactables with LOD distance throttling + detect nearFood/nearInteractable curiosity
@@ -3212,9 +3384,12 @@ export class SceneEngine {
       const updraft = evaluateThermalUpdraft(
         this.saveState.chapter,
         this.playerPos.x,
-        this.playerPos.z
+        this.playerPos.z,
+        _thermalUpdraftScratch
       );
+      const wasInUpdraft = this.inThermalUpdraft;
       this.inThermalUpdraft = updraft.active;
+      const shakeScale = this.settings.reducedEffects ? 0.3 : 1.0;
 
       if (
         this.isGrounded &&
@@ -3225,11 +3400,21 @@ export class SceneEngine {
         this.playerVelY = 9.4;
         this.isGrounded = false;
         this.squashY = 1.32;
+        this.squashSpring.value = 1.32;
+        this.squashSpring.velocity = 3.8;
         this.dewBounceCooldown = 0.65;
+        triggerHitStop(this.tactileFx, 0.036, 0.18);
+        triggerCameraShake(this.tactileFx, 0.24 * shakeScale, 25);
+        triggerFovKick(this.tactileFx, 2.2);
         audioEngine.playJump();
         this.spawnDewRipple(this.playerPos.x, floorY + 0.06, this.playerPos.z, 2.8, 0.72);
         this.spawnBurst(this.playerPos, 6);
       } else if (updraft.active && !this.isTun && (!this.isGrounded || glideInputHeld)) {
+        if (!wasInUpdraft) {
+          triggerCameraShake(this.tactileFx, 0.14 * shakeScale, 20);
+          triggerFovKick(this.tactileFx, 1.45);
+          this.squashSpring.velocity = 2.0;
+        }
         this.isGrounded = false;
         const maxCeiling = floorY + 8.5;
         if (this.playerPos.y < maxCeiling) {
@@ -3251,28 +3436,33 @@ export class SceneEngine {
         }
         this.playerPos.y += this.playerVelY * actionDt;
         if (this.playerPos.y <= floorY && this.playerVelY <= 0) {
-          const impact = Math.min(1.0, Math.abs(this.playerVelY) / 9.5);
+          const wasGlidingTouch = this.glideHolding;
+          const impact = Math.min(1.0, Math.abs(this.playerVelY) / 9.5) * (wasGlidingTouch ? 0.72 : 1.0);
           this.landingImpulse = Math.max(this.landingImpulse, impact);
           this.playerPos.y = floorY;
           this.playerVelY = 0;
           this.isGrounded = true;
           this.glideHolding = false;
           this.squashY = Math.max(0.72, 0.88 - impact * 0.16);
+          this.squashSpring.value = this.squashY;
+          this.squashSpring.velocity = -impact * 3.4;
+          if (impact > 0.72) {
+            triggerHitStop(this.tactileFx, 0.034, 0.2);
+          }
           if (impact > 0.36) {
-            const shakeScale = this.settings.reducedEffects ? 0.3 : 1.0;
             triggerCameraShake(this.tactileFx, 0.24 * impact * shakeScale, 23);
             triggerFovKick(this.tactileFx, -1.25 * impact);
           }
           this.spawnBurst(this.playerPos, impact > 0.65 ? 8 : 5);
-          this.spawnDewRipple(this.playerPos.x, floorY + 0.05, this.playerPos.z, 2.0 + impact * 1.1, 0.65);
+          this.spawnDewRipple(this.playerPos.x, floorY + 0.05, this.playerPos.z, (wasGlidingTouch ? 2.6 : 2.0) + impact * 1.1, 0.65);
         }
       } else {
         this.playerPos.y = floorY;
         this.glideHolding = false;
       }
 
-      this.squashY = THREE.MathUtils.damp(this.squashY, 1.0, 12, actionDt);
-      this.landingImpulse = THREE.MathUtils.damp(this.landingImpulse, 0, 10, actionDt);
+      this.squashY = stepSquashSpring(this.squashSpring, 1.0, actionDt, 220, 17);
+      this.landingImpulse = THREE.MathUtils.damp(this.landingImpulse, 0, 8.5, actionDt);
 
       // Update Resources (Moisture & Algae Fuel)
       const resStep = stepResources(
@@ -3322,10 +3512,17 @@ export class SceneEngine {
               WORLD_PLAYABLE_LIMIT
             );
             this.squashY = 0.84;
+            this.squashSpring.value = 0.84;
+            this.squashSpring.velocity = -2.4;
             triggerHitStop(this.tactileFx, 0.075, 0.1);
-            triggerCameraShake(this.tactileFx, 0.45, 28);
+            triggerCameraShake(this.tactileFx, 0.45 * shakeScale, 28);
+            triggerFovKick(this.tactileFx, -2.0);
             this.spawnBurst(this.playerPos, 6);
             this.spawnDewRipple(this.playerPos.x, this.playerPos.y + 0.08, this.playerPos.z, 3.6, 0.7);
+          } else {
+            this.squashSpring.velocity = -1.1;
+            triggerCameraShake(this.tactileFx, 0.14 * shakeScale, 16);
+            triggerFovKick(this.tactileFx, -0.8);
           }
           this.callbacks.onBaronGustResult?.(outcome.sheltered);
         }
@@ -3489,13 +3686,34 @@ export class SceneEngine {
     const rawTurnRate = yawDelta / Math.max(0.005, dt);
     this.smoothedTurnRate = THREE.MathUtils.damp(this.smoothedTurnRate, rawTurnRate, 10, dt);
 
-    const windX =
+    if (isSwimming && moveSpeed > 0.45 && this.swimWakeCooldown <= 0 && !this.isTun) {
+      this.spawnDewRipple(
+        this.playerPos.x,
+        this.playerPos.y + 0.05,
+        this.playerPos.z,
+        2.1 + Math.min(1.8, moveSpeed * 0.35),
+        0.58
+      );
+      if (moveSpeed > 2.2) {
+        this.spawnBurst(this.playerPos, 3);
+      }
+      this.swimWakeCooldown = moveSpeed > 2.2 ? 0.22 : 0.36;
+    }
+
+    this.lastMoveSpeed = moveSpeed;
+    const baseWindX =
       this.weather === 'wind'
         ? Math.sin(this.simTime * 2.2) * 3.2 + 2.4
         : this.weather === 'rain'
-          ? 1.4
-          : Math.sin(this.simTime * 1.1) * 0.55;
-    const windZ = this.weather === 'wind' ? -1.8 : -0.45;
+          ? 1.45 + Math.sin(this.simTime * 1.4) * 0.45
+          : Math.sin(this.simTime * 1.1) * 0.65;
+    const baseWindZ = this.weather === 'wind' ? -1.8 : -0.45;
+    const gustSurge = this.baronGustActiveTimer > 0 ? 2.8 : this.baronGustWarning ? 1.35 : 0;
+    const windX = baseWindX + gustSurge * (0.65 + Math.sin(this.simTime * 5.4) * 0.35);
+    const windZ = baseWindZ - gustSurge * 0.65;
+    this.curWindX = THREE.MathUtils.damp(this.curWindX, windX, 6.0, dt);
+    this.curWindZ = THREE.MathUtils.damp(this.curWindZ, windZ, 6.0, dt);
+    this.mats.updateWindVector(this.curWindX, this.curWindZ);
 
     this.tikhon.root.position.copy(this.playerPos);
     this.tikhon.root.rotation.y = this.playerYaw;
@@ -3521,8 +3739,8 @@ export class SceneEngine {
     _tikhonVisualParamsScratch.actionGesture = this.actionGesture;
     _tikhonVisualParamsScratch.actionProgress = actionProgress;
     _tikhonVisualParamsScratch.wetness = this.smoothedWetness;
-    _tikhonVisualParamsScratch.windX = windX;
-    _tikhonVisualParamsScratch.windZ = windZ;
+    _tikhonVisualParamsScratch.windX = this.curWindX;
+    _tikhonVisualParamsScratch.windZ = this.curWindZ;
     _tikhonVisualParamsScratch.dt = actionDt;
     _tikhonVisualParamsScratch.glideHolding = this.glideHolding;
     _tikhonVisualParamsScratch.comboStep = this.fencingComboStep;
@@ -3558,15 +3776,21 @@ export class SceneEngine {
       distToWp = Math.sqrt(wpDx * wpDx + wpDz * wpDz);
     }
 
+    const wpGroundY =
+      showGuideVisuals && this.biome && wpTarget
+        ? this.biome.groundHeightAt(wpTarget.x, wpTarget.z)
+        : 0;
+
     if (this.waypointTrailMesh) {
       if (showGuideVisuals && guideMode === 'full' && this.biome && wpTarget) {
         this.waypointTrailMesh.visible = true;
         const reduced = this.settings.reducedEffects;
-        const wpSig = reduced
-          ? `${Math.round(this.playerPos.x * 10)},${Math.round(this.playerPos.z * 10)}:${wpTarget.id}`
-          : '';
-        if (!reduced || wpSig !== this.wpLastSig) {
-          this.wpLastSig = wpSig;
+        const qx = Math.round(this.playerPos.x * 10);
+        const qz = Math.round(this.playerPos.z * 10);
+        if (!reduced || qx !== this.wpLastQx || qz !== this.wpLastQz || wpTarget.id !== this.wpLastId) {
+          this.wpLastQx = qx;
+          this.wpLastQz = qz;
+          this.wpLastId = wpTarget.id;
           const wpArr = this.waypointTrailMesh.instanceMatrix.array;
           for (let i = 0; i < this.waypointCount; i++) {
             const node = computeWaypointTrailNode(
@@ -3587,16 +3811,15 @@ export class SceneEngine {
         }
       } else {
         this.waypointTrailMesh.visible = false;
-        this.wpLastSig = '';
+        this.wpLastId = '';
       }
     }
 
     if (this.guideMarkerMesh) {
       if (showGuideVisuals && this.biome && wpTarget) {
-        const gy = this.biome.groundHeightAt(wpTarget.x, wpTarget.z);
         const marker = computeGuideMarker(
           wpTarget,
-          gy,
+          wpGroundY,
           this.settings.reducedEffects ? 0 : this.simTime,
           distToWp,
           _guideMarkerScratch
@@ -3619,10 +3842,9 @@ export class SceneEngine {
 
     if (this.targetRingMesh) {
       if (showGuideVisuals && guideMode === 'full' && this.biome && wpTarget && distToWp < 6.5) {
-        const gy = this.biome.groundHeightAt(wpTarget.x, wpTarget.z);
         const pulse = this.settings.reducedEffects ? 1.0 : 0.92 + Math.sin(this.simTime * 3.6) * 0.14;
         this.targetRingMesh.visible = true;
-        this.targetRingMesh.position.set(wpTarget.x, gy + 0.18, wpTarget.z);
+        this.targetRingMesh.position.set(wpTarget.x, wpGroundY + 0.18, wpTarget.z);
         this.targetRingMesh.scale.setScalar(pulse);
         const trMat = this.targetRingMesh.material as THREE.MeshBasicMaterial;
         const trHex = wpTarget.kind === 'exit' ? 0xfbbf24 : 0x67e8f9;
@@ -3647,7 +3869,14 @@ export class SceneEngine {
         : this.currentMicroClimate === 'warm_draft'
           ? _heroWarmCol
           : _heroNeutralCol;
-    this.heroLight.color.lerp(targetHeroCol, 1 - Math.exp(-4.5 * dt));
+    const hDr = this.heroLight.color.r - targetHeroCol.r;
+    const hDg = this.heroLight.color.g - targetHeroCol.g;
+    const hDb = this.heroLight.color.b - targetHeroCol.b;
+    if (hDr * hDr + hDg * hDg + hDb * hDb > 1e-6) {
+      this.heroLight.color.lerp(targetHeroCol, 1 - Math.exp(-4.5 * dt));
+    } else if (!this.heroLight.color.equals(targetHeroCol)) {
+      this.heroLight.color.copy(targetHeroCol);
+    }
     // Snap directional shadow target to shadow-texel grid (44m frustum) so shadows never shimmer during slow creep
     const shadowRes = Math.max(256, this.policy.shadowMapSize);
     const texelSize = 44 / shadowRes;
@@ -3778,6 +4007,7 @@ export class SceneEngine {
     // Update Zero-GC ballistic Dew-Bolt projectiles + target impact HitStop/Shake feedback
     let boltDirty = false;
     let anyBoltAlive = false;
+    const bArr = this.dewBoltMesh.instanceMatrix.array;
     for (let i = 0; i < this.dewBoltPool.length; i++) {
       const b = this.dewBoltPool[i];
       if (b.active) {
@@ -3812,8 +4042,7 @@ export class SceneEngine {
             triggerCameraShake(this.tactileFx, 0.24, 28);
             triggerFovKick(this.tactileFx, -1.5);
           }
-          _dummy.position.set(0, -50, 0);
-          _dummy.scale.setScalar(0.001);
+          writeInstanceTRS(bArr, i, 0, -50, 0, 0.001, 0.001, 0.001);
         } else {
           anyBoltAlive = true;
           const hSpeed = Math.max(0.001, Math.sqrt(b.vel.x * b.vel.x + b.vel.z * b.vel.z));
@@ -3821,10 +4050,10 @@ export class SceneEngine {
           _dummy.rotation.order = 'YXZ';
           _dummy.rotation.set(-Math.atan2(b.vel.y, hSpeed), Math.atan2(b.vel.x, b.vel.z), this.simTime * 6 + i);
           _dummy.scale.setScalar(1.0);
+          _dummy.updateMatrix();
+          _dummy.rotation.order = 'XYZ';
+          _dummy.matrix.toArray(bArr, i * 16);
         }
-        _dummy.updateMatrix();
-        _dummy.rotation.order = 'XYZ';
-        this.dewBoltMesh.setMatrixAt(i, _dummy.matrix);
         boltDirty = true;
       }
     }
@@ -3866,6 +4095,10 @@ export class SceneEngine {
       if (fireflyDirty) {
         this.fireflyMesh.instanceMatrix.needsUpdate = true;
       }
+      if (this.lightShaftsMesh) {
+        const shaftMat = this.lightShaftsMesh.material as THREE.ShaderMaterial;
+        shaftMat.uniforms.uTime.value = this.simTime;
+      }
     }
 
     // Update Biome Weather FX (single-draw-call InstancedMesh, zero-GC, half-rate throttled on SW-GL/mobile)
@@ -3878,13 +4111,15 @@ export class SceneEngine {
         const w = this.weatherFxData[i];
         if (this.weather === 'rain') {
           const yLoop = 9.0 - ((wt * 9.5 * w.speed + w.oy) % 9.2);
-          const slant = (9.0 - yLoop) * 0.14;
+          const fallAge = 9.0 - yLoop;
+          const slantX = fallAge * (0.09 + this.curWindX * 0.032);
+          const slantZ = fallAge * (this.curWindZ * 0.024);
           writeInstanceZRotTRS(
             wArr,
             i,
-            this.playerPos.x + w.ox + slant,
+            this.playerPos.x + w.ox + slantX,
             this.playerPos.y + yLoop,
-            this.playerPos.z + w.oz,
+            this.playerPos.z + w.oz + slantZ,
             _RAIN_COS,
             _RAIN_SIN,
             0.85,
@@ -3892,13 +4127,14 @@ export class SceneEngine {
             0.85
           );
         } else if (this.weather === 'wind') {
-          const xLoop = ((wt * 8.5 * w.speed + w.ox + 14) % 28) - 14;
+          const gustMult = 1.0 + Math.min(0.85, Math.abs(this.curWindX) * 0.12);
+          const xLoop = ((wt * 8.5 * gustMult * w.speed + w.ox + 14) % 28) - 14;
           writeInstanceZRotTRS(
             wArr,
             i,
             this.playerPos.x + xLoop,
             this.playerPos.y + 0.6 + (w.oy % 4.5) + Math.sin(wt * 2.2 + w.phase) * 0.35,
-            this.playerPos.z + w.oz,
+            this.playerPos.z + w.oz + Math.sin(xLoop * 0.25) * this.curWindZ * 0.15,
             _WIND_COS,
             _WIND_SIN,
             0.9,
@@ -4043,9 +4279,11 @@ export class SceneEngine {
       } else {
         // Carry camera & pan target along smoothly as Tikhon explores
         _v3.subVectors(this.playerPos, this.lastFollowedPlayerPos);
-        this.controls.target.add(_v3);
-        this.camera.position.add(_v3);
-        this.lastFollowedPlayerPos.copy(this.playerPos);
+        if (_v3.lengthSq() > 1e-10) {
+          this.controls.target.add(_v3);
+          this.camera.position.add(_v3);
+          this.lastFollowedPlayerPos.copy(this.playerPos);
+        }
 
         const targetFloor = this.biome
           ? this.biome.groundHeightAt(this.controls.target.x, this.controls.target.z)
@@ -4084,19 +4322,28 @@ export class SceneEngine {
         this.camera.lookAt(this.controls.target);
       }
 
-      // Prevent camera from ever dipping below uneven moss hills
+      // Soft upward terrain clearance with slope lookahead so camera crests moss hills gracefully
       if (this.biome) {
         const camFloor = this.biome.groundHeightAt(this.camera.position.x, this.camera.position.z);
-        if (this.camera.position.y < camFloor + 0.65) {
-          this.camera.position.y = camFloor + 0.65;
-        }
+        this.camera.position.y = computeCameraFloorClearanceY(
+          this.camera.position.y,
+          camFloor,
+          this.prevCamFloorY,
+          0.68,
+          dt
+        );
+        this.prevCamFloorY = camFloor;
       }
 
-      // Dynamic Macro-Focus Camera FOV Breath + Tactile Combat/Jump FOV Punch
-      const targetFov =
-        this.camCfg.fov +
-        (this.isTun ? -3.2 : this.isJelly ? -1.8 : isMoving ? 1.5 : 0) +
-        fxSample.fovKick;
+      // Dynamic Macro-Focus Camera FOV Breath scaled by speed, glide, and tactile kicks
+      const targetFov = computeDynamicFovTarget(
+        this.camCfg.fov,
+        this.lastMoveSpeed,
+        this.isTun,
+        this.isJelly,
+        this.glideHolding,
+        fxSample.fovKick
+      );
       const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7.5, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
         this.camera.fov = nextFov;
@@ -4191,13 +4438,17 @@ export class SceneEngine {
 
     // Compute up to 14 nearby minimap blips within 16m rotated into camera space (Zero-GC scratch pool)
     _minimapBlipsScratch.length = 0;
+    let camFx = 0;
+    let camFz = -1;
+    let camRightX = 1;
+    let camRightZ = 0;
     if (this.biome && this.screenState === 'playing') {
       this.camera.getWorldDirection(_camDir);
       const fLen = Math.sqrt(_camDir.x * _camDir.x + _camDir.z * _camDir.z) || 1;
-      const fx = _camDir.x / fLen;
-      const fz = _camDir.z / fLen;
-      const rightX = -fz;
-      const rightZ = fx;
+      camFx = _camDir.x / fLen;
+      camFz = _camDir.z / fLen;
+      camRightX = -camFz;
+      camRightZ = camFx;
       const items = this.biome.interactables;
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
@@ -4208,8 +4459,8 @@ export class SceneEngine {
         if (distSq > 256) continue;
         const slotIdx = _minimapBlipsScratch.length;
         const blip = _minimapBlipPool[slotIdx];
-        blip.dx = Math.round(((rx * rightX + rz * rightZ) / 16) * 100) / 100;
-        blip.dz = Math.round((-(rx * fx + rz * fz) / 16) * 100) / 100;
+        blip.dx = Math.round(((rx * camRightX + rz * camRightZ) / 16) * 100) / 100;
+        blip.dz = Math.round((-(rx * camFx + rz * camFz) / 16) * 100) / 100;
         blip.kind = it.kind;
         _minimapBlipsScratch.push(blip);
         if (_minimapBlipsScratch.length >= 14) break;
@@ -4219,6 +4470,7 @@ export class SceneEngine {
     const guideMode = this.saveState.guideMode ?? 'full';
     let edgeArrow: EdgeArrow | null = null;
     let targetDistance: number | null = null;
+    let targetBearingRad: number | null = null;
     let targetKind: WorldInteractable['kind'] | null = null;
 
     if (
@@ -4234,6 +4486,11 @@ export class SceneEngine {
       const dtx = t.x - this.playerPos.x;
       const dtz = t.z - this.playerPos.z;
       targetDistance = Math.round(Math.sqrt(dtx * dtx + dtz * dtz));
+      if (targetDistance >= 1) {
+        const fwdDot = dtx * camFx + dtz * camFz;
+        const rightDot = dtx * camRightX + dtz * camRightZ;
+        targetBearingRad = Math.round(Math.atan2(rightDot, fwdDot) * 10) / 10;
+      }
       const gy = this.biome.groundHeightAt(t.x, t.z);
       _v1.set(t.x, gy + 1.15, t.z);
       _v1.project(this.camera);
@@ -4315,6 +4572,7 @@ export class SceneEngine {
       prevHud.frostChillActive !== this.frostChillActive ||
       prevHud.guideMode !== guideMode ||
       prevHud.targetDistance !== targetDistance ||
+      prevHud.targetBearingRad !== targetBearingRad ||
       prevHud.targetKind !== targetKind;
 
     if (scalarsChanged || blipsChanged || promptPosChanged || edgeArrowChanged || nearbyChanged) {
@@ -4339,12 +4597,19 @@ export class SceneEngine {
           : null;
       }
       if (blipsChanged) {
-        const nextBlips: MinimapBlip[] = new Array(_minimapBlipsScratch.length);
+        this.minimapBlipFlip = !this.minimapBlipFlip;
+        const slotPool = this.minimapBlipFlip ? this.minimapBlipSlotA : this.minimapBlipSlotB;
+        const outArr = this.minimapBlipFlip ? this.minimapBlipOutA : this.minimapBlipOutB;
+        outArr.length = _minimapBlipsScratch.length;
         for (let i = 0; i < _minimapBlipsScratch.length; i++) {
-          const b = _minimapBlipsScratch[i];
-          nextBlips[i] = { dx: b.dx, dz: b.dz, kind: b.kind };
+          const src = _minimapBlipsScratch[i];
+          const dst = slotPool[i];
+          dst.dx = src.dx;
+          dst.dz = src.dz;
+          dst.kind = src.kind;
+          outArr[i] = dst;
         }
-        this.cachedMinimapBlips = nextBlips;
+        this.cachedMinimapBlips = outArr;
       }
 
       const snapshot: HudSnapshot = {
@@ -4382,6 +4647,7 @@ export class SceneEngine {
         guideMode,
         edgeArrow: this.cachedEdgeArrow,
         targetDistance,
+        targetBearingRad,
         targetKind,
       };
       this.lastHudSnapshot = snapshot;
@@ -4428,6 +4694,8 @@ export class SceneEngine {
     }
     this.footprintPool?.dispose();
     this.mats?.dispose();
+    disposeNatureAssetCaches();
+    disposePropAssetCaches();
     textureAssetCache.clearRuntimeCaches();
     this.particleMesh.dispose();
     this.particleMesh.geometry.dispose();
@@ -4438,11 +4706,20 @@ export class SceneEngine {
     this.fireflyMesh.dispose();
     this.fireflyMesh.geometry.dispose();
     (this.fireflyMesh.material as THREE.Material).dispose();
+    if (this.lightShaftsMesh) {
+      this.lightShaftsMesh.dispose();
+      this.lightShaftsMesh.geometry.dispose();
+      (this.lightShaftsMesh.material as THREE.Material).dispose();
+      this.lightShaftsMesh = null;
+    }
     this.weatherFxMesh.dispose();
     this.weatherFxMesh.geometry.dispose();
     (this.weatherFxMesh.material as THREE.Material).dispose();
-    this.waypointTrailMesh?.dispose();
-    this.waypointTrailMesh?.geometry.dispose();
+    if (this.waypointTrailMesh) {
+      this.waypointTrailMesh.dispose();
+      this.waypointTrailMesh.geometry.dispose();
+      (this.waypointTrailMesh.material as THREE.Material).dispose();
+    }
     if (this.guideMarkerMesh) {
       this.guideMarkerMesh.geometry.dispose();
       (this.guideMarkerMesh.material as THREE.Material).dispose();
@@ -4457,8 +4734,11 @@ export class SceneEngine {
     this.dewBoltMesh.dispose();
     this.dewBoltMesh.geometry.dispose();
     (this.dewBoltMesh.material as THREE.Material).dispose();
-    this.ambientMotesMesh?.dispose();
-    this.ambientMotesMesh?.geometry.dispose();
+    if (this.ambientMotesMesh) {
+      this.ambientMotesMesh.dispose();
+      this.ambientMotesMesh.geometry.dispose();
+      (this.ambientMotesMesh.material as THREE.Material).dispose();
+    }
     this.senseRing.geometry.dispose();
     (this.senseRing.material as THREE.Material).dispose();
     this.senseWaveRing.geometry.dispose();

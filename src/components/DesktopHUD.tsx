@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Camera,
   ChevronRight,
+  Compass,
   Droplets,
   GripHorizontal,
   LocateFixed,
@@ -16,7 +17,6 @@ import {
 } from 'lucide-react';
 import { audioEngine } from '../game/audioEngine';
 import { formatBindingCode } from '../game/inputConfig';
-import { activePhotoChallenges } from '../game/photoChallenges';
 import { GameHUDProps, useHudController } from '../hooks/useHudController';
 import { getChapterTitle, pickText } from '../i18n/translations';
 import { DesktopControls } from './DesktopControls';
@@ -71,13 +71,135 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
     onCloseDialogue,
     onCapturePhoto,
     onProceedNextChapter,
+    onToggleGuideMode,
   } = props;
 
   const ctrl = useHudController(props, { maxCharsPerPage: 135, dragMargin: 8 });
   const isGamepad = inputMode === 'gamepad';
 
+  const moistureBarStyle = useMemo<React.CSSProperties>(
+    () => ({
+      transform: `scaleX(${Math.max(0, Math.min(1, hud.moisture / 100))})`,
+      background: MOISTURE_BAR_BG,
+    }),
+    [hud.moisture]
+  );
+
+  const energyBarStyle = useMemo<React.CSSProperties>(
+    () => ({
+      transform: `scaleX(${Math.max(0, Math.min(1, hud.chewingEnergy / 100))})`,
+      background: ENERGY_BAR_BG,
+    }),
+    [hud.chewingEnergy]
+  );
+
+  const patienceBarStyle = useMemo<React.CSSProperties>(
+    () => ({
+      transform: `scaleX(${Math.min(1, hud.patienceProgress)})`,
+    }),
+    [hud.patienceProgress]
+  );
+
+  const promptX = hud.worldPromptPos ? Math.round(hud.worldPromptPos.x) : 0;
+  const promptY = hud.worldPromptPos ? Math.round(hud.worldPromptPos.y) : 0;
+  const promptVisible = Boolean(hud.worldPromptPos?.visible);
+  const worldPromptStyle = useMemo<React.CSSProperties | undefined>(
+    () =>
+      promptVisible
+        ? {
+            transform: `translate3d(${promptX}px, ${promptY}px, 0) translate(-50%, -100%)`,
+          }
+        : undefined,
+    [promptVisible, promptX, promptY]
+  );
+
+  const handleCaptureClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('droplet');
+      onCapturePhoto?.();
+    },
+    [onCapturePhoto]
+  );
+
+  const handleExitPhotoClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      onTogglePhotoMode();
+    },
+    [onTogglePhotoMode]
+  );
+
+  const handleResetViewClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('moss');
+      onResetCamera();
+    },
+    [onResetCamera]
+  );
+
+  const handleDiaryClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('moss');
+      onOpenDiary();
+    },
+    [onOpenDiary]
+  );
+
+  const handleMuteClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('moss');
+      onToggleMute();
+    },
+    [onToggleMute]
+  );
+
+  const handlePhotoClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('droplet');
+      onTogglePhotoMode();
+    },
+    [onTogglePhotoMode]
+  );
+
+  const handlePauseClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('chitin');
+      onOpenPause();
+    },
+    [onOpenPause]
+  );
+
+  const handleInteractClick = useCallback(() => {
+    audioEngine.playMenuClick('droplet');
+    onInteract();
+  }, [onInteract]);
+
+  const handleCloseDialogueClick = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    onCloseDialogue();
+  }, [onCloseDialogue]);
+
+  const handleProceedClick = useCallback(() => {
+    audioEngine.playMenuClick('droplet');
+    onProceedNextChapter();
+  }, [onProceedNextChapter]);
+
+  const handleGuideToggleClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('moss');
+      onToggleGuideMode?.();
+    },
+    [onToggleGuideMode]
+  );
+
   if (isPhotoMode) {
-    const dailyCards = activePhotoChallenges(saveState.dayCount);
     const doneIds = saveState.puzzles.photoDoneIds ?? [];
     return (
       <div
@@ -90,7 +212,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             <div className="text-[11px] font-semibold text-[#e8d5a3] uppercase tracking-wider">
               {t.photoAlbumTitle}
             </div>
-            {dailyCards.map((c) => {
+            {ctrl.photoChallenges.map((c) => {
               const done = doneIds.includes(c.id);
               return (
                 <div
@@ -110,11 +232,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
               <button
                 type="button"
                 data-testid="photo-capture-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  audioEngine.playMenuClick('droplet');
-                  onCapturePhoto();
-                }}
+                onClick={handleCaptureClick}
                 className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-[#c2a35a] hover:bg-[#d8b96f] text-[#120e05] text-xs font-bold cursor-pointer shadow-lg"
               >
                 <Camera className="w-4 h-4" />
@@ -123,10 +241,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             )}
             <button
               type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onTogglePhotoMode();
-              }}
+              onClick={handleExitPhotoClick}
               className={`pointer-events-auto inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-lg bg-black/75 border border-[#c2a35a]/45 text-emerald-100 hover:bg-[#172b22] text-xs font-semibold cursor-pointer shadow-lg ${
                 settings.reducedEffects ? '' : 'backdrop-blur-md'
               }`}
@@ -177,7 +292,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
         <div
           aria-hidden="true"
           className="fixed inset-0 pointer-events-none transition-opacity duration-500"
-          style={{ background: ctrl.vignetteBg }}
+          style={ctrl.vignetteStyle}
         />
       )}
 
@@ -246,10 +361,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
                 >
                   <div
                     className="h-full rounded-full transition-transform duration-150 origin-left"
-                    style={{
-                      transform: `scaleX(${Math.max(0, Math.min(1, hud.moisture / 100))})`,
-                      background: MOISTURE_BAR_BG,
-                    }}
+                    style={moistureBarStyle}
                   />
                 </div>
               </div>
@@ -274,10 +386,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
                 >
                   <div
                     className="h-full rounded-full transition-transform duration-150 origin-left"
-                    style={{
-                      transform: `scaleX(${Math.max(0, Math.min(1, hud.chewingEnergy / 100))})`,
-                      background: ENERGY_BAR_BG,
-                    }}
+                    style={energyBarStyle}
                   />
                 </div>
               </div>
@@ -289,6 +398,9 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
               guideMode={ctrl.guideMode}
               fallbackSummary={ctrl.typedObjective}
               targetDistance={ctrl.targetDistance}
+              targetBearingRad={ctrl.targetBearingRad}
+              isRu={ctrl.isRu}
+              onToggleGuideMode={onToggleGuideMode}
             />
           </div>
 
@@ -409,16 +521,36 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
 
         {/* Top-Right: Full Desktop Utility Toolbar */}
         <div className="pointer-events-auto relative flex items-center shrink-0 gap-2">
+          {onToggleGuideMode && (
+            <button
+              type="button"
+              data-testid="desktop-guide-toggle"
+              data-interactive="true"
+              onMouseEnter={handleHover}
+              onClick={handleGuideToggleClick}
+              aria-pressed={ctrl.guideMode !== 'off'}
+              aria-label={ctrl.guideMode !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+              title={ctrl.guideMode !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+              tabIndex={-1}
+              className={`${desktopBtnClass} gap-1.5 px-2.5 text-xs font-semibold ${
+                ctrl.guideMode !== 'off'
+                  ? '!border-cyan-300/60 text-cyan-100'
+                  : 'text-emerald-100/65'
+              }`}
+            >
+              <Compass className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                {ctrl.guideMode !== 'off' ? t.guideOnBadge : t.guideOffBadge}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="desktop-reset-view"
             data-interactive="true"
             onMouseEnter={handleHover}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('moss');
-              onResetCamera();
-            }}
+            onClick={handleResetViewClick}
             aria-label={t.resetCamera}
             title={t.resetCamera}
             tabIndex={-1}
@@ -431,11 +563,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             type="button"
             data-interactive="true"
             onMouseEnter={handleHover}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('moss');
-              onOpenDiary();
-            }}
+            onClick={handleDiaryClick}
             aria-label={t.abilityDiary}
             title={t.abilityDiary}
             tabIndex={-1}
@@ -449,11 +577,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             type="button"
             data-interactive="true"
             onMouseEnter={handleHover}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('moss');
-              onToggleMute();
-            }}
+            onClick={handleMuteClick}
             aria-label={settings.muted ? t.unmuteAudio : t.muteAudio}
             title={settings.muted ? t.unmuteAudio : t.muteAudio}
             tabIndex={-1}
@@ -466,11 +590,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             type="button"
             data-interactive="true"
             onMouseEnter={handleHover}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('droplet');
-              onTogglePhotoMode();
-            }}
+            onClick={handlePhotoClick}
             aria-label={t.photoMode}
             title={t.photoMode}
             tabIndex={-1}
@@ -488,11 +608,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             type="button"
             data-interactive="true"
             onMouseEnter={handleHover}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('chitin');
-              onOpenPause();
-            }}
+            onClick={handlePauseClick}
             aria-label={t.pausedTitle}
             title={t.pausedTitle}
             tabIndex={-1}
@@ -516,7 +632,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             <div className="h-1.5 rounded-full bg-stone-800/90 overflow-hidden">
               <div
                 className="h-full bg-amber-300 transition-transform duration-100 origin-left"
-                style={{ transform: `scaleX(${Math.min(1, hud.patienceProgress)})` }}
+                style={patienceBarStyle}
               />
             </div>
           </div>
@@ -555,19 +671,14 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
       {canUseWorldFloating && hud.worldPromptPos && ctrl.activePromptLabel && (
         <div
           data-testid="world-prompt"
-          style={{
-            transform: `translate3d(${Math.round(hud.worldPromptPos.x)}px, ${Math.round(hud.worldPromptPos.y)}px, 0) translate(-50%, -100%)`,
-          }}
+          style={worldPromptStyle}
           className="fixed left-0 top-0 z-30 pointer-events-none dew-reveal transition-transform duration-75 will-change-transform"
         >
           {hud.nearbyPrompt ? (
             <button
               type="button"
               data-testid="nearby-interact-btn"
-              onClick={() => {
-                audioEngine.playMenuClick('droplet');
-                onInteract();
-              }}
+              onClick={handleInteractClick}
               className="pointer-events-auto world-jelly-btn h-9 px-3.5 rounded-[16px_8px_16px_8px] bg-emerald-400/95 hover:bg-emerald-300 border border-[#c2a35a]/70 text-[#051810] font-bold text-xs shadow-xl flex items-center gap-2 cursor-pointer"
             >
               <span className="font-mono-num px-1.5 py-0.5 rounded bg-[#051810]/15 text-[11px]">
@@ -589,16 +700,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
           ref={ctrl.dialogueCardRef}
           data-testid="dialogue-card"
           aria-live="polite"
-          style={
-            ctrl.dragPos
-              ? {
-                  left: `${ctrl.dragPos.x}px`,
-                  top: `${ctrl.dragPos.y}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-                }
-              : undefined
-          }
+          style={ctrl.dialogueDragStyle}
           className={`pointer-events-auto fixed z-40 overflow-hidden world-panel !bg-black/75 border-[#c2a35a]/50 dew-reveal space-y-1.5 w-[min(500px,calc(100vw-2rem))] p-3 ${
             ctrl.dragPos ? '' : 'bottom-[5.25rem] left-1/2 -translate-x-1/2'
           }`}
@@ -613,7 +715,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
               <GripHorizontal className="w-3.5 h-3.5 text-[#c2a35a]/70 shrink-0" />
               <span
                 className="font-display font-bold leading-tight truncate text-sm sm:text-base"
-                style={{ color: dialogue.speakerColor }}
+                style={ctrl.speakerColorStyle}
               >
                 {dialogue.speakerKey}
               </span>
@@ -624,10 +726,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                audioEngine.playMenuClick('moss');
-                onCloseDialogue();
-              }}
+              onClick={handleCloseDialogueClick}
               aria-label={t.close}
               title={t.close}
               className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-black/50 hover:bg-[#c2a35a]/20 border border-[#c2a35a]/30 text-[#f3ead8] cursor-pointer shrink-0"
@@ -783,10 +882,7 @@ const DesktopHUDInner: React.FC<GameHUDProps> = (props) => {
           type="button"
           data-testid="cta-next-level"
           data-interactive="true"
-          onClick={() => {
-            audioEngine.playMenuClick('droplet');
-            onProceedNextChapter();
-          }}
+          onClick={handleProceedClick}
           className="fixed bottom-[5.75rem] xl:bottom-4 right-5 z-30 pointer-events-auto cta-juicy min-h-[56px] px-5 py-2.5 rounded-full border border-[#fef3c7]/80 font-display font-bold text-sm sm:text-base flex items-center gap-2.5 cursor-pointer whitespace-nowrap"
         >
           <Sparkles className="w-4 h-4 shrink-0" />

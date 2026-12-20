@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CHAPTER_META } from '../data/chaptersData';
 import { audioEngine } from '../game/audioEngine';
 import { clampFloatingWindowPosition } from '../game/cameraMath';
-import { buildObjectiveChecklist, getWittyDefaultObjectName, paginateDialogueText } from '../game/gameLogic';
+import {
+  buildObjectiveChecklist,
+  formatRelativeDirection,
+  getGuideStepAdvice,
+  getWittyDefaultObjectName,
+  paginateDialogueText,
+} from '../game/gameLogic';
+import { activePhotoChallenges, PhotoChallengeDef } from '../game/photoChallenges';
 import { ActiveDialogue, GameSaveState, GameSettings, HudSnapshot, InputMode } from '../game/types';
 import { pickText, TranslationKeys } from '../i18n/translations';
 
@@ -37,6 +44,7 @@ export interface GameHUDProps {
   onCloseDialogue: () => void;
   onCapturePhoto?: () => void;
   onProceedNextChapter: () => void;
+  onToggleGuideMode?: () => void;
 }
 
 function formatWorldPromptLabel(raw: string, t: TranslationKeys): string {
@@ -51,12 +59,19 @@ function formatWorldPromptLabel(raw: string, t: TranslationKeys): string {
   return raw;
 }
 
-const VIGNETTE_BG_DANGER =
-  'radial-gradient(circle at center, transparent 58%, rgba(217, 119, 6, 0.24) 100%)';
-const VIGNETTE_BG_OASIS =
-  'radial-gradient(circle at center, transparent 62%, rgba(56, 189, 248, 0.16) 100%)';
-const VIGNETTE_BG_DRAFT =
-  'radial-gradient(circle at center, transparent 62%, rgba(249, 115, 22, 0.15) 100%)';
+const VIGNETTE_STYLE_DANGER: React.CSSProperties = {
+  background:
+    'radial-gradient(circle at center, transparent 58%, rgba(217, 119, 6, 0.24) 100%)',
+};
+const VIGNETTE_STYLE_OASIS: React.CSSProperties = {
+  background:
+    'radial-gradient(circle at center, transparent 62%, rgba(56, 189, 248, 0.16) 100%)',
+};
+const VIGNETTE_STYLE_DRAFT: React.CSSProperties = {
+  background:
+    'radial-gradient(circle at center, transparent 62%, rgba(249, 115, 22, 0.15) 100%)',
+};
+const EMPTY_PHOTO_CHALLENGES: readonly PhotoChallengeDef[] = [];
 
 export function useHudController(
   props: GameHUDProps,
@@ -69,6 +84,7 @@ export function useHudController(
     hud,
     dialogue,
     inputMode,
+    isPhotoMode,
     onAdvanceDialogue,
     onCloseDialogue,
   } = props;
@@ -306,13 +322,37 @@ export function useHudController(
     !settings.reducedEffects &&
     (lowMoistureDanger || gustDanger || hud.microClimate !== 'neutral');
 
-  const vignetteBg = !showVignette
+  const vignetteStyle = !showVignette
     ? undefined
     : gustDanger || lowMoistureDanger
-      ? VIGNETTE_BG_DANGER
+      ? VIGNETTE_STYLE_DANGER
       : hud.microClimate === 'dew_oasis'
-        ? VIGNETTE_BG_OASIS
-        : VIGNETTE_BG_DRAFT;
+        ? VIGNETTE_STYLE_OASIS
+        : VIGNETTE_STYLE_DRAFT;
+
+  const dialogueDragStyle = useMemo<React.CSSProperties | undefined>(
+    () =>
+      dragPos
+        ? {
+            left: `${dragPos.x}px`,
+            top: `${dragPos.y}px`,
+            right: 'auto',
+            bottom: 'auto',
+          }
+        : undefined,
+    [dragPos]
+  );
+
+  const speakerColor = dialogue?.speakerColor;
+  const speakerColorStyle = useMemo<React.CSSProperties | undefined>(
+    () => (speakerColor ? { color: speakerColor } : undefined),
+    [speakerColor]
+  );
+
+  const photoChallenges = useMemo(
+    () => (isPhotoMode ? activePhotoChallenges(saveState.dayCount) : EMPTY_PHOTO_CHALLENGES),
+    [isPhotoMode, saveState.dayCount]
+  );
 
   const activePromptLabel = hud.nearbyPrompt
     ? formatWorldPromptLabel(hud.nearbyPrompt.labelKey, t)
@@ -345,12 +385,25 @@ export function useHudController(
         : 'Next';
 
   const targetDistance = hud.targetDistance ?? null;
+  const targetBearingRad = hud.targetBearingRad ?? null;
+  const targetDirectionLabel = formatRelativeDirection(targetBearingRad, isRu);
   const exitDestSubtitle = t[`ch${saveState.chapter}_dest` as keyof TranslationKeys];
-  const activeMobileStep = useMemo(() => {
-    if (!includeMobileStep) return null;
-    const checklist = buildObjectiveChecklist(saveState);
-    return checklist.find((it) => !it.done) ?? checklist[checklist.length - 1] ?? null;
-  }, [includeMobileStep, saveState.chapter, saveState.puzzles]);
+  const checklistForGuide = useMemo(
+    () => buildObjectiveChecklist(saveState),
+    [saveState.chapter, saveState.puzzles]
+  );
+  const activeGuideStep = useMemo(
+    () => checklistForGuide.find((it) => !it.done) ?? checklistForGuide[checklistForGuide.length - 1] ?? null,
+    [checklistForGuide]
+  );
+  const activeMobileStep = includeMobileStep ? activeGuideStep : null;
+  const activeGuideAdvice = useMemo(
+    () =>
+      activeGuideStep
+        ? getGuideStepAdvice(saveState.chapter, activeGuideStep.id, isRu)
+        : null,
+    [activeGuideStep, saveState.chapter, isRu]
+  );
 
   return {
     lang,
@@ -358,6 +411,9 @@ export function useHudController(
     typedObjective,
     guideMode,
     targetDistance,
+    targetBearingRad,
+    targetDirectionLabel,
+    activeGuideAdvice,
     exitDestSubtitle,
     dropletNameInput,
     setDropletNameInput,
@@ -370,13 +426,16 @@ export function useHudController(
     handlePrevDialogue,
     handleAdvanceDialogue,
     dragPos,
+    dialogueDragStyle,
+    speakerColorStyle,
     dialogueCardRef,
     startDialogueDrag,
     composurePips,
     isStressed,
     showShapeBadge,
     showVignette,
-    vignetteBg,
+    vignetteStyle,
+    photoChallenges,
     activePromptLabel,
     advanceHint,
     nextLabel,

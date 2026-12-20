@@ -22,6 +22,20 @@ const CH3_MATCH_SPOTS: readonly [number, number, number][] = [
 ];
 
 const CONSERVATORY_RIB_Z: readonly number[] = [-38, -24, -10, 4, 18, 32];
+const CH13_BURNER_X: readonly number[] = [-6.0, 6.0];
+
+function toCleanPart(raw: THREE.BufferGeometry, disposeRaw = true): THREE.BufferGeometry {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  if (disposeRaw) raw.dispose();
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  const pos = g.getAttribute('position');
+  if (!g.getAttribute('uv')) {
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
+  }
+  if (g.getAttribute('tangent')) g.deleteAttribute('tangent');
+  if (g.getAttribute('color')) g.deleteAttribute('color');
+  return g;
+}
 
 // Step 2 & Step 8: Architecture & Environment (Weathered Masonry Bricks, Anisotropic Wood Beams, Transmissive Glass Panes)
 export function buildArchitectureAssets(params: {
@@ -162,20 +176,49 @@ export function buildArchitectureAssets(params: {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    disposables.push(shaftOuterGeo, shaftInnerGeo, shaftPoolGeo, shaftOuterMat, shaftInnerMat, shaftPoolMat);
-    for (let i = 0; i < MOONBEAM_SPOTS.length; i++) {
+    const spotCount = MOONBEAM_SPOTS.length;
+    const outerInst = new THREE.InstancedMesh(shaftOuterGeo, shaftOuterMat, spotCount);
+    const innerInst = new THREE.InstancedMesh(shaftInnerGeo, shaftInnerMat, spotCount);
+    const poolInst = new THREE.InstancedMesh(shaftPoolGeo, shaftPoolMat, spotCount);
+    for (let i = 0; i < spotCount; i++) {
       const [sx, sz] = MOONBEAM_SPOTS[i];
       const baseGy = groundHeightAt(sx, sz);
-      const beamGrp = new THREE.Group();
-      const outer = new THREE.Mesh(shaftOuterGeo, shaftOuterMat);
-      const inner = new THREE.Mesh(shaftInnerGeo, shaftInnerMat);
-      beamGrp.add(outer, inner);
-      beamGrp.position.set(sx, baseGy + 7.5, sz);
-      beamGrp.rotation.z = -0.14;
-      const pool = new THREE.Mesh(shaftPoolGeo, shaftPoolMat);
-      pool.position.set(sx - 1.05, baseGy + 0.08, sz);
-      group.add(beamGrp, pool);
+      dummy.position.set(sx, baseGy + 7.5, sz);
+      dummy.rotation.set(0, 0, -0.14);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      outerInst.setMatrixAt(i, dummy.matrix);
+      innerInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sx - 1.05, baseGy + 0.08, sz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      poolInst.setMatrixAt(i, dummy.matrix);
     }
+    outerInst.instanceMatrix.needsUpdate = true;
+    innerInst.instanceMatrix.needsUpdate = true;
+    poolInst.instanceMatrix.needsUpdate = true;
+    outerInst.computeBoundingSphere();
+    innerInst.computeBoundingSphere();
+    poolInst.computeBoundingSphere();
+    outerInst.matrixAutoUpdate = false;
+    innerInst.matrixAutoUpdate = false;
+    poolInst.matrixAutoUpdate = false;
+    outerInst.updateMatrix();
+    innerInst.updateMatrix();
+    poolInst.updateMatrix();
+    disposables.push(
+      shaftOuterGeo,
+      shaftInnerGeo,
+      shaftPoolGeo,
+      shaftOuterMat,
+      shaftInnerMat,
+      shaftPoolMat,
+      outerInst,
+      innerInst,
+      poolInst
+    );
+    group.add(outerInst, innerInst, poolInst);
   }
 
   // Chapter-specific architectural environments & authentic micro-world landmarks
@@ -337,21 +380,45 @@ export function buildArchitectureAssets(params: {
     const matchTipGeo = new THREE.SphereGeometry(0.28, 10, 8);
     const charBandGeo = new THREE.BoxGeometry(0.45, 0.36, 0.35);
     const tipMat = new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.72 });
-    disposables.push(matchGeo, matchTipGeo, charBandGeo, tipMat);
-    for (let i = 0; i < CH3_MATCH_SPOTS.length; i++) {
+    const matchCount = CH3_MATCH_SPOTS.length;
+    const stickInst = new THREE.InstancedMesh(matchGeo, mats.woodMat, matchCount);
+    const bandInst = new THREE.InstancedMesh(charBandGeo, mats.mattePlasticMat, matchCount);
+    const tipInst = new THREE.InstancedMesh(matchTipGeo, tipMat, matchCount);
+    stickInst.castShadow = true;
+    for (let i = 0; i < matchCount; i++) {
       const [mx, mz, rot] = CH3_MATCH_SPOTS[i];
-      const g = new THREE.Group();
-      const stick = new THREE.Mesh(matchGeo, mats.woodMat);
-      stick.castShadow = true;
-      const band = new THREE.Mesh(charBandGeo, mats.mattePlasticMat);
-      band.position.z = 2.08;
-      const tip = new THREE.Mesh(matchTipGeo, tipMat);
-      tip.position.z = 2.45;
-      g.add(stick, band, tip);
-      g.position.set(mx, groundHeightAt(mx, mz) + 0.22, mz);
-      g.rotation.y = rot;
-      group.add(g);
+      const my = groundHeightAt(mx, mz) + 0.22;
+      const sinR = Math.sin(rot);
+      const cosR = Math.cos(rot);
+      dummy.rotation.set(0, rot, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(mx, my, mz);
+      dummy.updateMatrix();
+      stickInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(mx + sinR * 2.08, my, mz + cosR * 2.08);
+      dummy.updateMatrix();
+      bandInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(mx + sinR * 2.45, my, mz + cosR * 2.45);
+      dummy.updateMatrix();
+      tipInst.setMatrixAt(i, dummy.matrix);
     }
+    stickInst.instanceMatrix.needsUpdate = true;
+    bandInst.instanceMatrix.needsUpdate = true;
+    tipInst.instanceMatrix.needsUpdate = true;
+    stickInst.computeBoundingSphere();
+    bandInst.computeBoundingSphere();
+    tipInst.computeBoundingSphere();
+    stickInst.matrixAutoUpdate = false;
+    bandInst.matrixAutoUpdate = false;
+    tipInst.matrixAutoUpdate = false;
+    stickInst.updateMatrix();
+    bandInst.updateMatrix();
+    tipInst.updateMatrix();
+    disposables.push(matchGeo, matchTipGeo, charBandGeo, tipMat, stickInst, bandInst, tipInst);
+    group.add(stickInst, bandInst, tipInst);
   } else if (chapter === 4) {
     // Lost golden collar tag gleaming in Baron's outer fur jungle with beveled rim & chain links
     const tagGeo = new THREE.CylinderGeometry(2.2, 2.2, 0.24, 24);
@@ -365,7 +432,6 @@ export function buildArchitectureAssets(params: {
       clearcoat: 0.75,
       normalMap: mats.metalNormal,
     });
-    disposables.push(tagGeo, tagRimGeo, ringGeo, tagMat);
     const tx = 19.5;
     const tz = -18.5;
     const ty = groundHeightAt(tx, tz);
@@ -377,13 +443,27 @@ export function buildArchitectureAssets(params: {
     tagGrp.add(tag, tagRim);
     tagGrp.position.set(tx, ty + 0.45, tz);
     tagGrp.rotation.set(0.22, 0.5, -0.15);
+    tagGrp.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
 
-    const tagLoop = new THREE.Mesh(ringGeo, mats.brushedMetalMat);
-    tagLoop.position.set(tx - 1.6, ty + 0.9, tz - 1.3);
-    const chainLink = new THREE.Mesh(ringGeo, mats.brushedMetalMat);
-    chainLink.rotation.y = Math.PI / 2;
-    chainLink.position.set(tx - 2.3, ty + 1.1, tz - 1.7);
-    group.add(tagGrp, tagLoop, chainLink);
+    const linkInst = new THREE.InstancedMesh(ringGeo, mats.brushedMetalMat, 2);
+    dummy.position.set(tx - 1.6, ty + 0.9, tz - 1.3);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    linkInst.setMatrixAt(0, dummy.matrix);
+    dummy.position.set(tx - 2.3, ty + 1.1, tz - 1.7);
+    dummy.rotation.set(0, Math.PI / 2, 0);
+    dummy.updateMatrix();
+    linkInst.setMatrixAt(1, dummy.matrix);
+    linkInst.instanceMatrix.needsUpdate = true;
+    linkInst.computeBoundingSphere();
+    linkInst.matrixAutoUpdate = false;
+    linkInst.updateMatrix();
+    disposables.push(tagGeo, tagRimGeo, ringGeo, tagMat, linkInst);
+    group.add(tagGrp, linkInst);
   } else if (chapter === 5) {
     const fridgeGeo = new THREE.BoxGeometry(56, 15.6, 14);
     const kickplateGeo = new THREE.BoxGeometry(54.4, 0.72, 12.6);
@@ -635,14 +715,18 @@ export function buildArchitectureAssets(params: {
     const canal = new THREE.Mesh(canalGeo, canalWaterMat);
     canal.renderOrder = 1;
     const archGeo = new THREE.TorusGeometry(24, 0.72, 8, 28, Math.PI);
-    disposables.push(canalGeo, canalWaterMat, archGeo);
-    group.add(canal);
+    const archInst = new THREE.InstancedMesh(archGeo, mats.rootMat, 6);
     for (let i = 0; i < 6; i++) {
-      const arch = new THREE.Mesh(archGeo, mats.rootMat);
-      arch.position.set(0, -1.2, -32 + i * 14);
-      arch.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.12;
-      group.add(arch);
+      dummy.position.set(0, -1.2, -32 + i * 14);
+      dummy.rotation.set(0, (i % 2 === 0 ? 1 : -1) * 0.12, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      archInst.setMatrixAt(i, dummy.matrix);
     }
+    archInst.instanceMatrix.needsUpdate = true;
+    archInst.computeBoundingSphere();
+    disposables.push(canalGeo, canalWaterMat, archGeo, archInst);
+    group.add(canal, archInst);
   } else if (chapter === 8) {
     // Ch8: Bioluminescent mycelial cathedral arches & glowing vein floor rings
     const veinRingGeo = new THREE.RingGeometry(8.2, 9.2, 36);
@@ -661,42 +745,241 @@ export function buildArchitectureAssets(params: {
       emissiveIntensity: 0.55,
       roughness: 0.48,
     });
-    disposables.push(veinRingGeo, veinMat, archGeo, archMat);
+    const ringInst = new THREE.InstancedMesh(veinRingGeo, veinMat, 3);
+    const archInst = new THREE.InstancedMesh(archGeo, archMat, 3);
     for (let i = 0; i < 3; i++) {
-      const ring = new THREE.Mesh(veinRingGeo, veinMat);
-      ring.position.set(0, 0.08, -4 - i * 8);
-      ring.scale.setScalar(0.85 + i * 0.35);
-      const arch = new THREE.Mesh(archGeo, archMat);
-      arch.position.set(0, 0.0, -4 - i * 10);
-      group.add(ring, arch);
+      const sc = 0.85 + i * 0.35;
+      dummy.position.set(0, 0.08, -4 - i * 8);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sc, 1, sc);
+      dummy.updateMatrix();
+      ringInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(0, 0.0, -4 - i * 10);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      archInst.setMatrixAt(i, dummy.matrix);
     }
+    ringInst.instanceMatrix.needsUpdate = true;
+    archInst.instanceMatrix.needsUpdate = true;
+    ringInst.computeBoundingSphere();
+    archInst.computeBoundingSphere();
+    disposables.push(veinRingGeo, veinMat, archGeo, archMat, ringInst, archInst);
+    group.add(ringInst, archInst);
   } else if (chapter === 9) {
-    // Ch9: Slanted glasshouse skylight panes & Swallow's twig nest canopy landmark
+    // Ch9: Slanted glasshouse skylight panes, chamfered rafters & Swallow's woven twig nest with feather tufts
     const glassSlopeGeo = new THREE.PlaneGeometry(58, 52);
     glassSlopeGeo.rotateX(-Math.PI / 2 + 0.08);
     const slopePane = new THREE.Mesh(glassSlopeGeo, mats.glassPaneMat);
     slopePane.position.set(0, 0.12, -8);
     slopePane.renderOrder = 1;
-    const rafterGeo = new THREE.BoxGeometry(0.42, 0.48, 56);
-    disposables.push(glassSlopeGeo, rafterGeo);
-    group.add(slopePane);
-    for (let x = -20; x <= 20; x += 10) {
-      const rafter = new THREE.Mesh(rafterGeo, mats.woodMat);
-      rafter.position.set(x, 0.22, -8);
-      group.add(rafter);
+
+    const rafterShape = new THREE.Shape();
+    rafterShape.moveTo(-0.22, -0.24);
+    rafterShape.lineTo(0.22, -0.24);
+    rafterShape.lineTo(0.22, 0.12);
+    rafterShape.lineTo(0.14, 0.24);
+    rafterShape.lineTo(-0.14, 0.24);
+    rafterShape.lineTo(-0.22, 0.12);
+    rafterShape.closePath();
+    const rafterGeo = new THREE.ExtrudeGeometry(rafterShape, {
+      depth: 56,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.03,
+      bevelThickness: 0.03,
+    });
+    rafterGeo.translate(0, 0, -28);
+    const rafterInst = new THREE.InstancedMesh(rafterGeo, mats.woodMat, 5);
+    for (let i = 0; i < 5; i++) {
+      dummy.position.set(-20 + i * 10, 0.22, -8);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      rafterInst.setMatrixAt(i, dummy.matrix);
     }
-    // Swallow's Twig Nest rim
-    const nestGeo = new THREE.TorusGeometry(5.6, 0.65, 8, 28);
-    nestGeo.rotateX(Math.PI / 2);
-    const nestMesh = new THREE.Mesh(nestGeo, mats.rootMat);
-    nestMesh.position.set(-10.5, groundHeightAt(-10.5, 4.5) + 0.38, 4.5);
-    disposables.push(nestGeo);
-    group.add(nestMesh);
+    rafterInst.instanceMatrix.needsUpdate = true;
+    rafterInst.computeBoundingSphere();
+
+    // Swallow's Twig Nest at (-10.5, gy, 4.5): sculpted mud-straw bowl + 18 interlaced TubeGeometry twigs + 96 feather tufts
+    const nestX = -10.5;
+    const nestZ = 4.5;
+    const nestY = groundHeightAt(nestX, nestZ);
+
+    const bowlProfile = [
+      new THREE.Vector2(0.001, -0.18),
+      new THREE.Vector2(4.45, -0.18),
+      new THREE.Vector2(5.15, 0.16),
+      new THREE.Vector2(5.65, 0.62),
+      new THREE.Vector2(5.45, 0.98),
+      new THREE.Vector2(4.78, 0.92),
+      new THREE.Vector2(4.32, 0.42),
+      new THREE.Vector2(2.6, 0.18),
+      new THREE.Vector2(0.001, 0.14),
+    ];
+    const nestBowlGeo = new THREE.LatheGeometry(bowlProfile, 30);
+    nestBowlGeo.computeVertexNormals();
+    const nestBowlMesh = new THREE.Mesh(nestBowlGeo, mats.mossLayerMat);
+    nestBowlMesh.position.set(nestX, nestY, nestZ);
+    nestBowlMesh.receiveShadow = true;
+
+    const twigParts: THREE.BufferGeometry[] = [];
+    for (let t = 0; t < 18; t++) {
+      const baseAng = (t / 18) * Math.PI * 2;
+      const tier = t % 3;
+      const pts: THREE.Vector3[] = [];
+      for (let s = 0; s <= 5; s++) {
+        const u = s / 5;
+        const ang = baseAng + u * 0.92;
+        const rad = 4.88 + tier * 0.36 + Math.sin(u * Math.PI + t * 1.7) * 0.34;
+        const yOff = 0.24 + tier * 0.28 + Math.sin(u * Math.PI * 1.4 + t) * 0.18;
+        pts.push(new THREE.Vector3(Math.cos(ang) * rad, yOff, Math.sin(ang) * rad));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      twigParts.push(toCleanPart(new THREE.TubeGeometry(curve, 14, 0.11 + (t % 2) * 0.035, 6, false)));
+    }
+    const nestTwigsGeo = mergeGeometries(twigParts, false);
+    for (let k = 0; k < twigParts.length; k++) twigParts[k].dispose();
+    const nestTwigsMesh = new THREE.Mesh(nestTwigsGeo, mats.rootMat);
+    nestTwigsMesh.position.set(nestX, nestY, nestZ);
+    nestTwigsMesh.castShadow = true;
+    nestTwigsMesh.receiveShadow = true;
+
+    // 96 delicate swallow-down feather tufts tucked inside the nest rim (1 draw call)
+    const tuftShape = new THREE.Shape();
+    tuftShape.moveTo(0, 0);
+    tuftShape.quadraticCurveTo(0.16, 0.2, 0.04, 0.56);
+    tuftShape.quadraticCurveTo(0, 0.64, -0.04, 0.56);
+    tuftShape.quadraticCurveTo(-0.16, 0.2, 0, 0);
+    const tuftGeo = new THREE.ExtrudeGeometry(tuftShape, {
+      depth: 0.025,
+      bevelEnabled: false,
+    });
+    const tuftCount = 96;
+    const tuftInst = new THREE.InstancedMesh(tuftGeo, mats.featherMat, tuftCount);
+    for (let i = 0; i < tuftCount; i++) {
+      const ang = (i / tuftCount) * Math.PI * 2 + (i % 3) * 0.08;
+      const rad = 4.35 + ((i * 37) % 100) * 0.011;
+      const ty = nestY + 0.58 + ((i * 19) % 100) * 0.0045;
+      dummy.position.set(nestX + Math.cos(ang) * rad, ty, nestZ + Math.sin(ang) * rad);
+      dummy.rotation.set(
+        -0.55 - ((i % 5) * 0.12),
+        -ang + Math.PI / 2,
+        ((i % 7) - 3) * 0.16
+      );
+      const sc = 0.72 + ((i * 13) % 10) * 0.055;
+      dummy.scale.set(sc, sc * 1.15, sc);
+      dummy.updateMatrix();
+      tuftInst.setMatrixAt(i, dummy.matrix);
+      tint.setHex(i % 4 === 0 ? 0xf8fafc : i % 4 === 1 ? 0xe2e8f0 : i % 4 === 2 ? 0xfef3c7 : 0xcbd5e1);
+      tuftInst.setColorAt(i, tint);
+    }
+    tuftInst.instanceMatrix.needsUpdate = true;
+    if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
+    tuftInst.computeBoundingSphere();
+
+    disposables.push(glassSlopeGeo, rafterGeo, rafterInst, nestBowlGeo, nestTwigsGeo, tuftGeo, tuftInst);
+    group.add(slopePane, rafterInst, nestBowlMesh, nestTwigsMesh, tuftInst);
   } else if (chapter === 10) {
-    // Ch10: High octagonal glass observatory dome ribs & brass skylight finial
-    const ribGeo = new THREE.TorusGeometry(28, 0.26, 8, 38, Math.PI);
-    const domeRingGeo = new THREE.TorusGeometry(14, 0.22, 8, 36);
-    domeRingGeo.rotateX(Math.PI / 2);
+    // Ch10: Monumental bronze observatory dome truss ribs, grounded anchor pilasters & stepped astral oculus crown
+    const ribArcCurve = new THREE.CatmullRomCurve3(
+      Array.from({ length: 19 }, (_, idx) => {
+        const a = (idx / 18) * Math.PI;
+        return new THREE.Vector3(Math.cos(a) * 28, Math.sin(a) * 28, 0);
+      })
+    );
+    const ribParts: THREE.BufferGeometry[] = [];
+    // Primary inner chord & outer flanged rib spine
+    ribParts.push(toCleanPart(new THREE.TubeGeometry(ribArcCurve, 36, 0.28, 8, false)));
+    const outerArcCurve = new THREE.CatmullRomCurve3(
+      Array.from({ length: 19 }, (_, idx) => {
+        const a = (idx / 18) * Math.PI;
+        return new THREE.Vector3(Math.cos(a) * 28.62, Math.sin(a) * 28.62, 0);
+      })
+    );
+    ribParts.push(toCleanPart(new THREE.TubeGeometry(outerArcCurve, 32, 0.16, 6, false)));
+
+    // Beveled riveted truss gusset collars spaced along the 180-deg dome arch
+    const gussetShape = new THREE.Shape();
+    gussetShape.moveTo(-0.55, -0.34);
+    gussetShape.lineTo(0.55, -0.34);
+    gussetShape.lineTo(0.42, 0.34);
+    gussetShape.lineTo(-0.42, 0.34);
+    gussetShape.closePath();
+    const rawGusset = new THREE.ExtrudeGeometry(gussetShape, {
+      depth: 0.44,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.04,
+      bevelThickness: 0.04,
+    });
+    rawGusset.translate(0, 0, -0.22);
+    for (let g = 1; g <= 9; g++) {
+      const a = (g / 10) * Math.PI;
+      const gp = toCleanPart(rawGusset, false);
+      gp.rotateZ(a + Math.PI / 2);
+      gp.translate(Math.cos(a) * 28.31, Math.sin(a) * 28.31, 0);
+      ribParts.push(gp);
+    }
+    rawGusset.dispose();
+
+    // Grounded stone-and-bronze anchor shoes at both rib feet (x = ±28)
+    const shoeProfile = [
+      new THREE.Vector2(0.001, -0.8),
+      new THREE.Vector2(1.18, -0.8),
+      new THREE.Vector2(1.06, 0.25),
+      new THREE.Vector2(0.84, 0.72),
+      new THREE.Vector2(0.72, 1.35),
+      new THREE.Vector2(0.001, 1.42),
+    ];
+    const rawShoe = new THREE.LatheGeometry(shoeProfile, 12);
+    for (let side = -1; side <= 1; side += 2) {
+      const sp = toCleanPart(rawShoe, false);
+      sp.translate(side * 28.0, 0, 0);
+      ribParts.push(sp);
+    }
+    rawShoe.dispose();
+
+    const ribGeo = mergeGeometries(ribParts, false);
+    for (let k = 0; k < ribParts.length; k++) ribParts[k].dispose();
+
+    // Stepped bronze oculus compression ring with 8 cantilevered sighting brackets (r = 14, y = 24.2)
+    const oculusParts: THREE.BufferGeometry[] = [];
+    const oculusProfile = [
+      new THREE.Vector2(13.25, -0.35),
+      new THREE.Vector2(14.55, -0.35),
+      new THREE.Vector2(14.72, 0.05),
+      new THREE.Vector2(14.38, 0.42),
+      new THREE.Vector2(13.55, 0.48),
+      new THREE.Vector2(13.18, 0.12),
+      new THREE.Vector2(13.25, -0.35),
+    ];
+    oculusParts.push(toCleanPart(new THREE.LatheGeometry(oculusProfile, 40)));
+    const bracketShape = new THREE.Shape();
+    bracketShape.moveTo(-0.42, -0.26);
+    bracketShape.lineTo(0.85, -0.14);
+    bracketShape.lineTo(0.95, 0.26);
+    bracketShape.lineTo(-0.42, 0.38);
+    bracketShape.closePath();
+    const rawBracket = new THREE.ExtrudeGeometry(bracketShape, {
+      depth: 0.36,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.04,
+      bevelThickness: 0.04,
+    });
+    rawBracket.translate(0, 0, -0.18);
+    for (let b = 0; b < 8; b++) {
+      const ang = (b / 8) * Math.PI * 2;
+      const bp = toCleanPart(rawBracket, false);
+      bp.rotateY(-ang);
+      bp.translate(Math.cos(ang) * 14.0, 0.12, Math.sin(ang) * 14.0);
+      oculusParts.push(bp);
+    }
+    rawBracket.dispose();
+    const domeRingGeo = mergeGeometries(oculusParts, false);
+    for (let k = 0; k < oculusParts.length; k++) oculusParts[k].dispose();
+
     const starCausticGeo = new THREE.CircleGeometry(15, 32);
     starCausticGeo.rotateX(-Math.PI / 2);
     const starCausticMat = new THREE.MeshBasicMaterial({
@@ -707,18 +990,25 @@ export function buildArchitectureAssets(params: {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    disposables.push(ribGeo, domeRingGeo, starCausticGeo, starCausticMat);
+    const ribInst = new THREE.InstancedMesh(ribGeo, mats.brushedMetalMat, 4);
     for (let i = 0; i < 4; i++) {
-      const rib = new THREE.Mesh(ribGeo, mats.brushedMetalMat);
-      rib.position.set(0, 0, -8);
-      rib.rotation.y = (i * Math.PI) / 4;
-      group.add(rib);
+      dummy.position.set(0, 0, -8);
+      dummy.rotation.set(0, (i * Math.PI) / 4, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ribInst.setMatrixAt(i, dummy.matrix);
     }
+    ribInst.instanceMatrix.needsUpdate = true;
+    ribInst.computeBoundingSphere();
+    ribInst.castShadow = true;
+    ribInst.receiveShadow = true;
+    disposables.push(ribGeo, ribInst, domeRingGeo, starCausticGeo, starCausticMat);
     const crownRing = new THREE.Mesh(domeRingGeo, mats.brushedMetalMat);
     crownRing.position.set(0, 24.2, -8);
+    crownRing.castShadow = true;
     const caustic = new THREE.Mesh(starCausticGeo, starCausticMat);
     caustic.position.set(0, 0.08, -8);
-    group.add(crownRing, caustic);
+    group.add(ribInst, crownRing, caustic);
   } else if (chapter === 11) {
     // Ch11: Meandering autumn rainwater canal + giant weathered terracotta pot edge + sundial gnomon
     const segLen = 200;
@@ -746,7 +1036,7 @@ export function buildArchitectureAssets(params: {
     potArc.position.set(-22, groundHeightAt(-22, -18) + 0.55, -18);
     group.add(canalMesh, gnomon, potArc);
   } else if (chapter === 12) {
-    // Ch12: Spring thaw meltwater basin + frozen brass garden spigot dripping icicles
+    // Ch12: Spring thaw meltwater basin + masonry wall pier + curved brass garden spigot + fluted ribbed melting icicle
     const thawPoolGeo = new THREE.CircleGeometry(7.2, 48);
     thawPoolGeo.rotateX(-Math.PI / 2);
     const thawPoolMat = new THREE.MeshStandardMaterial({
@@ -774,20 +1064,247 @@ export function buildArchitectureAssets(params: {
     const frostHalo = new THREE.Mesh(frostHaloGeo, frostHaloMat);
     frostHalo.position.set(0, 0.1, -8);
     frostHalo.renderOrder = 2;
-    const spigotPipeGeo = new THREE.CylinderGeometry(0.65, 0.65, 8.5, 12);
-    spigotPipeGeo.rotateX(Math.PI / 2);
-    const icicleGeo = new THREE.ConeGeometry(0.28, 2.2, 6);
-    const spigot = new THREE.Mesh(spigotPipeGeo, mats.brushedMetalMat);
-    spigot.position.set(16.5, 5.2, -21);
+
+    // Grounded masonry stone pier supporting the garden spigot at (16.5, gy, -24.5)
+    const wallY = groundHeightAt(16.5, -24.5);
+    const pierProfile = [
+      new THREE.Vector2(0.001, -0.4),
+      new THREE.Vector2(2.35, -0.4),
+      new THREE.Vector2(2.25, 0.45),
+      new THREE.Vector2(1.75, 0.85),
+      new THREE.Vector2(1.62, 5.85),
+      new THREE.Vector2(1.92, 6.25),
+      new THREE.Vector2(1.76, 6.62),
+      new THREE.Vector2(0.001, 6.72),
+    ];
+    const pierGeo = new THREE.LatheGeometry(pierProfile, 16);
+    pierGeo.computeVertexNormals();
+    const pierMesh = new THREE.Mesh(pierGeo, mats.brickMat);
+    pierMesh.position.set(16.5, wallY, -24.5);
+    pierMesh.castShadow = true;
+    pierMesh.receiveShadow = true;
+
+    // Sculpted cast-brass garden spigot assembly merged cleanly into 1 draw call
+    const spigotParts: THREE.BufferGeometry[] = [];
+    const escutcheonProfile = [
+      new THREE.Vector2(0.55, 0.0),
+      new THREE.Vector2(1.38, 0.0),
+      new THREE.Vector2(1.26, 0.24),
+      new THREE.Vector2(0.84, 0.46),
+      new THREE.Vector2(0.62, 0.65),
+    ];
+    const escGeo = toCleanPart(new THREE.LatheGeometry(escutcheonProfile, 20));
+    escGeo.rotateX(Math.PI / 2);
+    escGeo.translate(16.5, 5.2, -23.15);
+    spigotParts.push(escGeo);
+
+    const spoutCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(16.5, 5.2, -23.1),
+      new THREE.Vector3(16.5, 5.25, -20.5),
+      new THREE.Vector3(16.5, 5.15, -18.2),
+      new THREE.Vector3(16.5, 4.72, -17.15),
+      new THREE.Vector3(16.5, 4.08, -17.0),
+    ]);
+    spigotParts.push(toCleanPart(new THREE.TubeGeometry(spoutCurve, 26, 0.54, 14, false)));
+
+    // Stepped hose-bib threaded nozzle collar
+    const nozzleProfile = [
+      new THREE.Vector2(0.42, 0.0),
+      new THREE.Vector2(0.68, 0.0),
+      new THREE.Vector2(0.72, 0.14),
+      new THREE.Vector2(0.60, 0.26),
+      new THREE.Vector2(0.66, 0.42),
+      new THREE.Vector2(0.55, 0.56),
+      new THREE.Vector2(0.42, 0.56),
+    ];
+    const nozzleGeo = toCleanPart(new THREE.LatheGeometry(nozzleProfile, 18));
+    nozzleGeo.translate(16.5, 3.84, -17.0);
+    spigotParts.push(nozzleGeo);
+
+    // Valve bonnet & stem on top of spigot elbow
+    const bonnetProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.74, 0.0),
+      new THREE.Vector2(0.68, 0.28),
+      new THREE.Vector2(0.46, 0.44),
+      new THREE.Vector2(0.44, 0.68),
+      new THREE.Vector2(0.24, 0.74),
+      new THREE.Vector2(0.22, 1.32),
+      new THREE.Vector2(0.32, 1.44),
+      new THREE.Vector2(0.001, 1.48),
+    ];
+    const bonnetGeo = toCleanPart(new THREE.LatheGeometry(bonnetProfile, 16));
+    bonnetGeo.translate(16.5, 5.45, -19.8);
+    spigotParts.push(bonnetGeo);
+
+    // 4-wing cast cross-handle valve wheel (ExtrudeGeometry with bevels)
+    const wheelShape = new THREE.Shape();
+    wheelShape.moveTo(-1.35, -0.18);
+    wheelShape.lineTo(-0.22, -0.22);
+    wheelShape.lineTo(-0.18, -1.35);
+    wheelShape.lineTo(0.18, -1.35);
+    wheelShape.lineTo(0.22, -0.22);
+    wheelShape.lineTo(1.35, -0.18);
+    wheelShape.lineTo(1.35, 0.18);
+    wheelShape.lineTo(0.22, 0.22);
+    wheelShape.lineTo(0.18, 1.35);
+    wheelShape.lineTo(-0.18, 1.35);
+    wheelShape.lineTo(-0.22, 0.22);
+    wheelShape.lineTo(-1.35, 0.18);
+    wheelShape.closePath();
+    const crossWheel = toCleanPart(
+      new THREE.ExtrudeGeometry(wheelShape, {
+        depth: 0.22,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        bevelSize: 0.05,
+        bevelThickness: 0.05,
+      })
+    );
+    crossWheel.rotateX(-Math.PI / 2);
+    crossWheel.translate(16.5, 6.72, -19.8);
+    spigotParts.push(crossWheel);
+
+    const spigotBrassGeo = mergeGeometries(spigotParts, false);
+    for (let k = 0; k < spigotParts.length; k++) spigotParts[k].dispose();
+    const spigot = new THREE.Mesh(spigotBrassGeo, mats.brushedMetalMat);
+    spigot.castShadow = true;
+    spigot.receiveShadow = true;
+
+    // Fluted melting icicle hanging from spout nozzle down toward splash collar
+    const icicleProfile = [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.055, 0.08),
+      new THREE.Vector2(0.032, 0.18),
+      new THREE.Vector2(0.14, 0.65),
+      new THREE.Vector2(0.22, 1.25),
+      new THREE.Vector2(0.19, 1.55),
+      new THREE.Vector2(0.32, 2.05),
+      new THREE.Vector2(0.38, 2.48),
+      new THREE.Vector2(0.46, 2.66),
+      new THREE.Vector2(0.001, 2.72),
+    ];
+    const icicleGeo = new THREE.LatheGeometry(icicleProfile, 24);
+    const iPos = icicleGeo.attributes.position;
+    for (let i = 0; i < iPos.count; i++) {
+      const vx = iPos.getX(i);
+      const vy = iPos.getY(i);
+      const vz = iPos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      const t = Math.min(1, vy / 2.66);
+      const rib = 1 + Math.cos(ang * 7) * 0.095 * (1 - t * 0.35);
+      iPos.setXYZ(i, vx * rib, vy, vz * rib);
+    }
+    icicleGeo.computeVertexNormals();
     const icicle = new THREE.Mesh(icicleGeo, mats.glassPaneMat);
-    icicle.rotation.x = Math.PI;
-    icicle.position.set(16.5, 3.8, -17);
-    disposables.push(thawPoolGeo, thawPoolMat, frostHaloGeo, frostHaloMat, spigotPipeGeo, icicleGeo);
-    group.add(thawPool, frostHalo, spigot, icicle);
+    icicle.position.set(16.5, 1.22, -17.0);
+    icicle.castShadow = true;
+
+    // 10 micro-iciclettes hanging along spigot belly & splash ring on ground
+    const microIceGeo = new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.001, 0.0),
+        new THREE.Vector2(0.045, 0.18),
+        new THREE.Vector2(0.085, 0.56),
+        new THREE.Vector2(0.001, 0.62),
+      ],
+      10
+    );
+    const microIceInst = new THREE.InstancedMesh(microIceGeo, mats.glassPaneMat, 10);
+    for (let i = 0; i < 10; i++) {
+      const isUnderPipe = i < 4;
+      if (isUnderPipe) {
+        dummy.position.set(16.5 + (i % 2 === 0 ? -0.18 : 0.18), 4.02, -22.2 + i * 1.15);
+      } else {
+        const ang = ((i - 4) / 6) * Math.PI * 2;
+        dummy.position.set(16.5 + Math.cos(ang) * 0.56, 3.32, -17.0 + Math.sin(ang) * 0.56);
+      }
+      dummy.rotation.set(0, i * 0.7, 0);
+      const sc = isUnderPipe ? 0.85 + (i % 2) * 0.25 : 0.65 + (i % 3) * 0.18;
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      microIceInst.setMatrixAt(i, dummy.matrix);
+    }
+    microIceInst.instanceMatrix.needsUpdate = true;
+    microIceInst.computeBoundingSphere();
+
+    const dripCollarGeo = new THREE.RingGeometry(0.45, 1.35, 24);
+    dripCollarGeo.rotateX(-Math.PI / 2);
+    const dripCollar = new THREE.Mesh(dripCollarGeo, thawPoolMat);
+    dripCollar.position.set(16.5, groundHeightAt(16.5, -17.0) + 0.06, -17.0);
+
+    disposables.push(
+      thawPoolGeo,
+      thawPoolMat,
+      frostHaloGeo,
+      frostHaloMat,
+      pierGeo,
+      spigotBrassGeo,
+      icicleGeo,
+      microIceGeo,
+      microIceInst,
+      dripCollarGeo
+    );
+    group.add(thawPool, frostHalo, pierMesh, spigot, icicle, microIceInst, dripCollar);
   } else if (chapter === 13) {
-    // Ch13: Kitchen stove burner grates around updraft vents + gleaming copper U-trap siphon arches
-    const grateGeo = new THREE.TorusGeometry(3.4, 0.24, 8, 24);
-    grateGeo.rotateX(Math.PI / 2);
+    // Ch13: Sculpted cast-iron spider burner grates + corrugated copper U-trap siphons with union slip-nuts & cleanout plug
+    const grateParts: THREE.BufferGeometry[] = [];
+    const outerCollarProfile = [
+      new THREE.Vector2(3.16, -0.06),
+      new THREE.Vector2(3.68, -0.06),
+      new THREE.Vector2(3.62, 0.14),
+      new THREE.Vector2(3.48, 0.28),
+      new THREE.Vector2(3.22, 0.26),
+      new THREE.Vector2(3.12, 0.06),
+      new THREE.Vector2(3.16, -0.06),
+    ];
+    grateParts.push(toCleanPart(new THREE.LatheGeometry(outerCollarProfile, 30)));
+
+    const innerCrownProfile = [
+      new THREE.Vector2(1.26, -0.04),
+      new THREE.Vector2(1.66, -0.04),
+      new THREE.Vector2(1.60, 0.24),
+      new THREE.Vector2(1.42, 0.34),
+      new THREE.Vector2(1.24, 0.22),
+      new THREE.Vector2(1.26, -0.04),
+    ];
+    grateParts.push(toCleanPart(new THREE.LatheGeometry(innerCrownProfile, 24)));
+
+    // 6 radial beveled cast-iron pot-rest spider arms bridging inner crown to outer lip
+    const spiderArmShape = new THREE.Shape();
+    spiderArmShape.moveTo(1.38, -0.02);
+    spiderArmShape.lineTo(3.58, -0.02);
+    spiderArmShape.lineTo(3.56, 0.26);
+    spiderArmShape.lineTo(2.92, 0.44);
+    spiderArmShape.lineTo(1.88, 0.48);
+    spiderArmShape.lineTo(1.42, 0.34);
+    spiderArmShape.closePath();
+    const rawSpiderArm = new THREE.ExtrudeGeometry(spiderArmShape, {
+      depth: 0.24,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      bevelSize: 0.04,
+      bevelThickness: 0.04,
+    });
+    rawSpiderArm.translate(0, 0, -0.12);
+    for (let a = 0; a < 6; a++) {
+      const arm = toCleanPart(rawSpiderArm, false);
+      arm.rotateY((a / 6) * Math.PI * 2);
+      grateParts.push(arm);
+    }
+    rawSpiderArm.dispose();
+
+    const grateGeo = mergeGeometries(grateParts, false);
+    for (let k = 0; k < grateParts.length; k++) grateParts[k].dispose();
+
+    const castIronMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.72,
+      metalness: 0.68,
+      normalMap: mats.metalNormal,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+    });
+
     const burnerGlowGeo = new THREE.CircleGeometry(2.9, 24);
     burnerGlowGeo.rotateX(-Math.PI / 2);
     const burnerGlowMat = new THREE.MeshBasicMaterial({
@@ -804,28 +1321,258 @@ export function buildArchitectureAssets(params: {
       clearcoat: 0.6,
       normalMap: mats.metalNormal,
     });
-    const uTrapGeo = new THREE.TorusGeometry(9.5, 0.95, 12, 32, Math.PI);
-    const uTrapL = new THREE.Mesh(uTrapGeo, copperMat);
-    uTrapL.position.set(-9, 8.5, -16);
-    uTrapL.rotation.z = Math.PI;
-    const uTrapR = new THREE.Mesh(uTrapGeo, copperMat);
-    uTrapR.position.set(9, 8.5, -16);
-    uTrapR.rotation.z = Math.PI;
-    disposables.push(grateGeo, burnerGlowGeo, burnerGlowMat, copperMat, uTrapGeo);
-    group.add(uTrapL, uTrapR);
-    for (const bx of [-6.0, 6.0]) {
-      const gy = groundHeightAt(bx, -10.0);
-      const grate = new THREE.Mesh(grateGeo, mats.mattePlasticMat);
-      grate.position.set(bx, gy + 0.16, -10.0);
-      const bGlow = new THREE.Mesh(burnerGlowGeo, burnerGlowMat);
-      bGlow.position.set(bx, gy + 0.08, -10.0);
-      group.add(grate, bGlow);
+
+    // Sculpted copper U-trap siphon: curved pipe + 6 corrugated ribs + 2 hex union nuts + flared bell collars + drain plug
+    const trapParts: THREE.BufferGeometry[] = [];
+    const trapPoints: THREE.Vector3[] = [];
+    for (let s = 0; s <= 24; s++) {
+      const t = s / 24;
+      const ang = t * Math.PI;
+      trapPoints.push(new THREE.Vector3(Math.cos(ang) * 9.5, 9.6 - Math.sin(ang) * 8.65, 0));
     }
+    const trapCurve = new THREE.CatmullRomCurve3(trapPoints);
+    trapParts.push(toCleanPart(new THREE.TubeGeometry(trapCurve, 40, 0.88, 14, false)));
+
+    // 6 corrugated copper bellows ribs along lower U-bend arc
+    for (let r = 0; r < 6; r++) {
+      const ang = Math.PI * (0.28 + (r / 5) * 0.44);
+      const px = Math.cos(ang) * 9.5;
+      const py = 9.6 - Math.sin(ang) * 8.65;
+      const tx = -Math.sin(ang) * 9.5;
+      const ty = -Math.cos(ang) * 8.65;
+      const rib = toCleanPart(new THREE.TorusGeometry(0.96, 0.12, 8, 18));
+      rib.rotateY(Math.PI / 2);
+      rib.rotateZ(Math.atan2(ty, tx));
+      rib.translate(px, py, 0);
+      trapParts.push(rib);
+    }
+
+    // Flared bell collars at top pipe flanges & hexagonal slip-joint union nuts on both risers
+    const bellProfile = [
+      new THREE.Vector2(0.84, -0.45),
+      new THREE.Vector2(1.22, -0.45),
+      new THREE.Vector2(1.28, -0.15),
+      new THREE.Vector2(1.02, 0.32),
+      new THREE.Vector2(0.86, 0.55),
+    ];
+    const rawBell = new THREE.LatheGeometry(bellProfile, 18);
+    const rawHexNut = new THREE.CylinderGeometry(1.32, 1.32, 0.72, 6);
+    for (let side = -1; side <= 1; side += 2) {
+      const bell = toCleanPart(rawBell, false);
+      bell.translate(side * 9.5, 9.45, 0);
+      trapParts.push(bell);
+
+      const nut = toCleanPart(rawHexNut, false);
+      nut.rotateZ(side * -0.26);
+      nut.translate(side * 8.55, 6.15, 0);
+      trapParts.push(nut);
+    }
+    rawBell.dispose();
+    rawHexNut.dispose();
+
+    // Grounded cleanout drain boss + hex plug under U-trap belly
+    const plugProfile = [
+      new THREE.Vector2(0.001, -0.15),
+      new THREE.Vector2(1.12, -0.15),
+      new THREE.Vector2(0.95, 0.25),
+      new THREE.Vector2(0.76, 0.58),
+      new THREE.Vector2(0.001, 0.65),
+    ];
+    const plugBoss = toCleanPart(new THREE.LatheGeometry(plugProfile, 12));
+    plugBoss.translate(0, 0.05, 0);
+    trapParts.push(plugBoss);
+
+    const uTrapGeo = mergeGeometries(trapParts, false);
+    for (let k = 0; k < trapParts.length; k++) trapParts[k].dispose();
+
+    const uTrapInst = new THREE.InstancedMesh(uTrapGeo, copperMat, 2);
+    for (let i = 0; i < 2; i++) {
+      const tx = i === 0 ? -9 : 9;
+      dummy.position.set(tx, groundHeightAt(tx, -16), -16);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      uTrapInst.setMatrixAt(i, dummy.matrix);
+    }
+    uTrapInst.instanceMatrix.needsUpdate = true;
+    uTrapInst.computeBoundingSphere();
+    uTrapInst.castShadow = true;
+    uTrapInst.receiveShadow = true;
+
+    const grateInst = new THREE.InstancedMesh(grateGeo, castIronMat, 2);
+    grateInst.castShadow = true;
+    grateInst.receiveShadow = true;
+    const bGlowInst = new THREE.InstancedMesh(burnerGlowGeo, burnerGlowMat, 2);
+    for (let i = 0; i < CH13_BURNER_X.length; i++) {
+      const bx = CH13_BURNER_X[i];
+      const gy = groundHeightAt(bx, -10.0);
+      dummy.position.set(bx, gy + 0.04, -10.0);
+      dummy.rotation.set(0, i * 0.52, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      grateInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(bx, gy + 0.08, -10.0);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      bGlowInst.setMatrixAt(i, dummy.matrix);
+    }
+    grateInst.instanceMatrix.needsUpdate = true;
+    bGlowInst.instanceMatrix.needsUpdate = true;
+    grateInst.computeBoundingSphere();
+    bGlowInst.computeBoundingSphere();
+    disposables.push(
+      grateGeo,
+      castIronMat,
+      burnerGlowGeo,
+      burnerGlowMat,
+      copperMat,
+      uTrapGeo,
+      uTrapInst,
+      grateInst,
+      bGlowInst
+    );
+    group.add(uTrapInst, grateInst, bGlowInst);
   } else if (chapter === 14) {
-    // Ch14: Sunlit Three-Sun windowsill window frame + golden sunbeam curtain + astrolabe plinth
-    const frameL = new THREE.BoxGeometry(0.65, 16, 0.65);
-    const frameR = new THREE.BoxGeometry(0.65, 16, 0.65);
-    const frameTop = new THREE.BoxGeometry(34, 0.75, 0.7);
+    // Ch14: Sculpted beveled wooden Three-Sun windowsill frame + mullions + cast brass brackets & rivets + golden sunbeam pool
+
+    const jambProfile = new THREE.Shape();
+    jambProfile.moveTo(-0.42, -0.45);
+    jambProfile.lineTo(0.42, -0.45);
+    jambProfile.lineTo(0.42, 0.28);
+    jambProfile.lineTo(0.28, 0.45);
+    jambProfile.lineTo(-0.28, 0.45);
+    jambProfile.lineTo(-0.42, 0.28);
+    jambProfile.closePath();
+
+    const makeJambGeo = (len: number) =>
+      new THREE.ExtrudeGeometry(jambProfile, {
+        depth: len,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        bevelSize: 0.05,
+        bevelThickness: 0.05,
+      });
+
+    const frameL = toCleanPart(makeJambGeo(16.2));
+    frameL.rotateX(-Math.PI / 2);
+    frameL.translate(-16.5, 0.0, -26);
+
+    const frameR = toCleanPart(makeJambGeo(16.2));
+    frameR.rotateX(-Math.PI / 2);
+    frameR.translate(16.5, 0.0, -26);
+
+    const frameTop = toCleanPart(makeJambGeo(34.2));
+    frameTop.rotateY(Math.PI / 2);
+    frameTop.translate(-17.1, 16.05, -26);
+
+    const sillLedgeGeo = new THREE.ExtrudeGeometry(
+      (() => {
+        const s = new THREE.Shape();
+        s.moveTo(-0.78, -0.35);
+        s.lineTo(0.95, -0.35);
+        s.lineTo(0.95, 0.22);
+        s.lineTo(0.75, 0.36);
+        s.lineTo(-0.78, 0.36);
+        s.closePath();
+        return s;
+      })(),
+      { depth: 35.6, bevelEnabled: true, bevelSegments: 2, bevelSize: 0.06, bevelThickness: 0.06 }
+    );
+    sillLedgeGeo.rotateY(Math.PI / 2);
+    sillLedgeGeo.translate(-17.8, 0.42, -25.8);
+
+    const woodParts: THREE.BufferGeometry[] = [
+      frameL,
+      frameR,
+      frameTop,
+      toCleanPart(sillLedgeGeo),
+    ];
+
+    // Crossed wooden mullions & gothic arched transom braces framing the sanctuary sky
+    const mullionVGeo = new THREE.CylinderGeometry(0.14, 0.16, 15.6, 8);
+    for (const mx of [-8.25, 0, 8.25]) {
+      const m = toCleanPart(mullionVGeo, false);
+      m.translate(mx, 8.1, -26);
+      woodParts.push(m);
+    }
+    mullionVGeo.dispose();
+
+    const mullionHGeo = new THREE.CylinderGeometry(0.16, 0.16, 32.8, 8);
+    mullionHGeo.rotateZ(Math.PI / 2);
+    const transH = toCleanPart(mullionHGeo);
+    transH.translate(0, 10.6, -26);
+    woodParts.push(transH);
+
+    const archCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-16.1, 10.6, -25.95),
+      new THREE.Vector3(-8.4, 14.8, -25.95),
+      new THREE.Vector3(0, 15.85, -25.95),
+      new THREE.Vector3(8.4, 14.8, -25.95),
+      new THREE.Vector3(16.1, 10.6, -25.95),
+    ]);
+    woodParts.push(toCleanPart(new THREE.TubeGeometry(archCurve, 28, 0.15, 8, false)));
+
+    // 4 sculpted sill apron corbel brackets anchoring the bottom rail
+    const corbelGeo = new THREE.BoxGeometry(0.45, 0.95, 1.15);
+    for (const cx of [-13.5, -5.0, 5.0, 13.5]) {
+      const c = toCleanPart(corbelGeo, false);
+      c.translate(cx, -0.05, -25.4);
+      woodParts.push(c);
+    }
+    corbelGeo.dispose();
+
+    const winFrameGeo = mergeGeometries(woodParts, false);
+    for (let k = 0; k < woodParts.length; k++) woodParts[k].dispose();
+
+    // Brass corner L-brackets + 18 instanced brass frame rivets
+    const bracketShape = new THREE.Shape();
+    bracketShape.moveTo(0, 0);
+    bracketShape.lineTo(1.5, 0);
+    bracketShape.lineTo(1.5, 0.42);
+    bracketShape.lineTo(0.42, 0.42);
+    bracketShape.lineTo(0.42, 1.5);
+    bracketShape.lineTo(0, 1.5);
+    bracketShape.closePath();
+    const cornerGeo = new THREE.ExtrudeGeometry(bracketShape, {
+      depth: 0.96,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      bevelSize: 0.03,
+      bevelThickness: 0.03,
+    });
+    const bracketL = toCleanPart(cornerGeo, false);
+    bracketL.rotateZ(-Math.PI / 2);
+    bracketL.translate(-16.95, 16.45, -26.48);
+    const bracketR = toCleanPart(cornerGeo, true);
+    bracketR.rotateZ(Math.PI);
+    bracketR.translate(16.95, 16.45, -26.48);
+    const brassCornersGeo = mergeGeometries([bracketL, bracketR], false);
+    bracketL.dispose();
+    bracketR.dispose();
+
+    const rivetGeo = new THREE.SphereGeometry(0.085, 8, 6);
+    const rivetInst = new THREE.InstancedMesh(rivetGeo, mats.brushedMetalMat, 18);
+    for (let i = 0; i < 6; i++) {
+      const y = 2.0 + i * 2.5;
+      dummy.position.set(-16.5, y, -25.48);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 0.6);
+      dummy.updateMatrix();
+      rivetInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(16.5, y, -25.48);
+      dummy.updateMatrix();
+      rivetInst.setMatrixAt(i + 6, dummy.matrix);
+    }
+    for (let i = 0; i < 6; i++) {
+      const x = -12.5 + i * 5.0;
+      dummy.position.set(x, 0.42, -24.85);
+      dummy.updateMatrix();
+      rivetInst.setMatrixAt(i + 12, dummy.matrix);
+    }
+    rivetInst.instanceMatrix.needsUpdate = true;
+    rivetInst.computeBoundingSphere();
+
     const winPaneGeo = new THREE.PlaneGeometry(33, 15.5);
     const beamGeo = new THREE.PlaneGeometry(30, 12);
     beamGeo.rotateX(-Math.PI / 2);
@@ -837,19 +1584,17 @@ export function buildArchitectureAssets(params: {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const postL = new THREE.Mesh(frameL, mats.woodMat);
-    postL.position.set(-16.5, 8, -26);
-    const postR = new THREE.Mesh(frameR, mats.woodMat);
-    postR.position.set(16.5, 8, -26);
-    const beamT = new THREE.Mesh(frameTop, mats.woodMat);
-    beamT.position.set(0, 16, -26);
+    const winFrame = new THREE.Mesh(winFrameGeo, mats.woodMat);
+    winFrame.castShadow = true;
+    winFrame.receiveShadow = true;
+    const brassCorners = new THREE.Mesh(brassCornersGeo, mats.brushedMetalMat);
     const winPane = new THREE.Mesh(winPaneGeo, mats.glassPaneMat);
     winPane.position.set(0, 8, -26);
     winPane.renderOrder = 2;
     const sunPool = new THREE.Mesh(beamGeo, beamMat);
     sunPool.position.set(0, 0.09, -12);
-    disposables.push(frameL, frameR, frameTop, winPaneGeo, beamGeo, beamMat);
-    group.add(postL, postR, beamT, winPane, sunPool);
+    disposables.push(winFrameGeo, brassCornersGeo, rivetGeo, rivetInst, winPaneGeo, beamGeo, beamMat);
+    group.add(winFrame, brassCorners, rivetInst, winPane, sunPool);
   }
 
   group.traverse((obj) => {

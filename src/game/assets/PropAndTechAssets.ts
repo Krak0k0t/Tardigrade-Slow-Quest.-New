@@ -19,43 +19,46 @@ function toNonIndexedPart(raw: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-// Step 4 (Tech, Metals, Rust, Matte Plastic, Glass) & Step 5 (Ceramics, Velvet Fabrics, Translucent Paper)
-export function buildPropAndTechAssets(params: {
-  chapter: ChapterId;
-  mats: MaterialBank;
-  groundHeightAt: (x: number, z: number) => number;
-}): PropAndTechResult {
-  const { chapter, mats, groundHeightAt } = params;
-  const group = new THREE.Group();
-  const disposables: { dispose: () => void }[] = [];
+interface PropGeoTemplates {
+  postGeo: THREE.BufferGeometry;
+  brushedHardwareGeo: THREE.BufferGeometry;
+  dialRingGeo: THREE.BufferGeometry;
+  dialFaceGeo: THREE.BufferGeometry;
+  dialNeedleGeo: THREE.BufferGeometry;
+  dialGlassGeo: THREE.BufferGeometry;
+  handwheelGeo: THREE.BufferGeometry;
+  ceramicGeo: THREE.BufferGeometry;
+  clayTrimGeo: THREE.BufferGeometry;
+  clothGeo: THREE.BufferGeometry;
+  clothTrimGeo: THREE.BufferGeometry;
+  noteGeo: THREE.BufferGeometry;
+  scrollDowelsGeo: THREE.BufferGeometry;
+  sealGeo: THREE.BufferGeometry;
+}
 
-  // 1) Mechanical Micro-Valves / Gauges (Anisotropic Brushed Metal + Volumetric Rusted Collar + Matte Plastic + Glass Dial)
-  const baseValves: [number, number][] =
-    chapter === 6 || chapter === 13
-      ? [
-          [4.0, -10.0],
-          [-6.0, -7.0],
-          [16.5, -19.0],
-        ]
-      : chapter === 2 || chapter === 3 || chapter === 9 || chapter === 10
-        ? [
-            [-8.0, -6.0],
-            [8.0, -6.0],
-            [0.0, -14.0],
-            [-17.5, -16.0],
-            [17.5, -16.0],
-          ]
-        : chapter === 7 || chapter === 8
-          ? [[12.5, -16.5]]
-          : [
-              [10.5, -8.5],
-              [-16.5, -18.5],
-            ];
-  const valveSpots: [number, number][] = [
-    ...baseValves,
-    [-42.0, -34.0],
-    [44.0, 28.0],
-  ];
+let cachedPropGeoTemplates: PropGeoTemplates | null = null;
+
+export function disposePropAssetCaches(): void {
+  if (!cachedPropGeoTemplates) return;
+  cachedPropGeoTemplates.postGeo.dispose();
+  cachedPropGeoTemplates.brushedHardwareGeo.dispose();
+  cachedPropGeoTemplates.dialRingGeo.dispose();
+  cachedPropGeoTemplates.dialFaceGeo.dispose();
+  cachedPropGeoTemplates.dialNeedleGeo.dispose();
+  cachedPropGeoTemplates.dialGlassGeo.dispose();
+  cachedPropGeoTemplates.handwheelGeo.dispose();
+  cachedPropGeoTemplates.ceramicGeo.dispose();
+  cachedPropGeoTemplates.clayTrimGeo.dispose();
+  cachedPropGeoTemplates.clothGeo.dispose();
+  cachedPropGeoTemplates.clothTrimGeo.dispose();
+  cachedPropGeoTemplates.noteGeo.dispose();
+  cachedPropGeoTemplates.scrollDowelsGeo.dispose();
+  cachedPropGeoTemplates.sealGeo.dispose();
+  cachedPropGeoTemplates = null;
+}
+
+function getPropAssetTemplates(): PropGeoTemplates {
+  if (cachedPropGeoTemplates) return cachedPropGeoTemplates;
 
   // Sculpted flanged cast-iron pipe stanchion (y = 0 .. 2.2)
   const postProfile = [
@@ -76,7 +79,7 @@ export function buildPropAndTechAssets(params: {
   ];
   const postGeo = new THREE.LatheGeometry(postProfile, 16);
 
-  // Merge brushed-metal static parts (collar + tapered packing gland + center dial pin) into 1 draw call per valve
+  // Merge brushed-metal static parts (collar + tapered packing gland + center dial pin)
   const collarPart = new THREE.TorusGeometry(0.32, 0.085, 10, 20);
   collarPart.rotateX(Math.PI / 2);
   collarPart.translate(0, 1.95, 0);
@@ -103,7 +106,6 @@ export function buildPropAndTechAssets(params: {
   const brushedHardwareGeo = mergeGeometries(brushedParts, false);
   for (let i = 0; i < brushedParts.length; i++) brushedParts[i].dispose();
 
-  // Turned stepped brass/matte gauge housing bezel + backing cup (opens along +Z)
   const bezelProfile = [
     new THREE.Vector2(0.0, -0.09),
     new THREE.Vector2(0.38, -0.09),
@@ -119,7 +121,6 @@ export function buildPropAndTechAssets(params: {
 
   const dialFaceGeo = new THREE.CircleGeometry(0.35, 22);
 
-  // Beveled pointer arrow needle with counterweight tail
   const needleShape = new THREE.Shape();
   needleShape.moveTo(-0.026, -0.075);
   needleShape.lineTo(0.026, -0.075);
@@ -137,7 +138,6 @@ export function buildPropAndTechAssets(params: {
     bevelSegments: 2,
   });
 
-  // Domed convex watch-glass crystal lens over the gauge dial
   const lensProfile = [
     new THREE.Vector2(0.0, 0.055),
     new THREE.Vector2(0.14, 0.048),
@@ -149,7 +149,6 @@ export function buildPropAndTechAssets(params: {
   const dialGlassGeo = new THREE.LatheGeometry(lensProfile, 22);
   dialGlassGeo.rotateX(Math.PI / 2);
 
-  // Merge painted handwheel rim + crossed spokes into 1 draw call per valve
   const rimPart = new THREE.TorusGeometry(0.34, 0.042, 8, 18);
   rimPart.rotateX(Math.PI / 2);
   rimPart.rotateZ(Math.PI / 2);
@@ -170,6 +169,171 @@ export function buildPropAndTechAssets(params: {
   ];
   const handwheelGeo = mergeGeometries(handwheelParts, false);
   for (let i = 0; i < handwheelParts.length; i++) handwheelParts[i].dispose();
+
+  const potPoints = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.55, 0.02),
+    new THREE.Vector2(0.75, 0.45),
+    new THREE.Vector2(0.66, 0.92),
+    new THREE.Vector2(0.78, 1.05),
+  ];
+  const ceramicGeo = new THREE.LatheGeometry(potPoints, 18, 0, Math.PI * 1.15);
+
+  const rimTop = new THREE.TorusGeometry(0.68, 0.07, 8, 16, Math.PI * 1.15);
+  rimTop.rotateX(Math.PI / 2);
+  rimTop.translate(0, 1.02, 0);
+  const rimFoot = new THREE.TorusGeometry(0.68, 0.07, 8, 16, Math.PI * 1.15);
+  rimFoot.rotateX(Math.PI / 2);
+  rimFoot.scale(0.8, 0.8, 0.8);
+  rimFoot.translate(0, 0.04, 0);
+  const clayRimParts = [toNonIndexedPart(rimTop), toNonIndexedPart(rimFoot)];
+  const clayTrimGeo = mergeGeometries(clayRimParts, false);
+  for (let i = 0; i < clayRimParts.length; i++) clayRimParts[i].dispose();
+
+  const clothGeo = new THREE.PlaneGeometry(1.4, 0.9, 6, 4);
+  clothGeo.rotateX(-Math.PI / 2);
+  const cPos = clothGeo.attributes.position;
+  for (let i = 0; i < cPos.count; i++) {
+    const x = cPos.getX(i);
+    const z = cPos.getZ(i);
+    cPos.setY(i, 0.06 + Math.sin(x * 4.2) * 0.05 + Math.cos(z * 5.0) * 0.04);
+  }
+  clothGeo.computeVertexNormals();
+
+  const braidShape = new THREE.Shape();
+  braidShape.moveTo(-0.72, -0.015);
+  braidShape.lineTo(0.72, -0.015);
+  braidShape.quadraticCurveTo(0.75, 0.0, 0.72, 0.025);
+  braidShape.lineTo(-0.72, 0.025);
+  braidShape.quadraticCurveTo(-0.75, 0.0, -0.72, -0.015);
+  const baseBraid = new THREE.ExtrudeGeometry(braidShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.01,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  const trimFront = baseBraid.clone();
+  trimFront.translate(0, 0.075, 0.425);
+  const trimBack = baseBraid.clone();
+  trimBack.translate(0, 0.075, -0.455);
+  baseBraid.dispose();
+  const clothTrimParts = [toNonIndexedPart(trimFront), toNonIndexedPart(trimBack)];
+  const clothTrimGeo = mergeGeometries(clothTrimParts, false);
+  for (let i = 0; i < clothTrimParts.length; i++) clothTrimParts[i].dispose();
+
+  const noteGeo = new THREE.PlaneGeometry(0.9, 1.15, 4, 6);
+  noteGeo.rotateX(-Math.PI / 2);
+  const nPos = noteGeo.attributes.position;
+  for (let i = 0; i < nPos.count; i++) {
+    const z = nPos.getZ(i);
+    nPos.setY(i, 0.08 + Math.pow(z * 1.1, 2) * 0.16);
+  }
+  noteGeo.computeVertexNormals();
+
+  const dowelA = new THREE.CylinderGeometry(0.048, 0.048, 1.04, 10);
+  dowelA.rotateZ(Math.PI / 2);
+  dowelA.translate(0, 0.14, -0.58);
+  const dowelB = new THREE.CylinderGeometry(0.048, 0.048, 1.04, 10);
+  dowelB.rotateZ(Math.PI / 2);
+  dowelB.translate(0, 0.14, 0.58);
+  const dowelParts = [toNonIndexedPart(dowelA), toNonIndexedPart(dowelB)];
+  const scrollDowelsGeo = mergeGeometries(dowelParts, false);
+  for (let i = 0; i < dowelParts.length; i++) dowelParts[i].dispose();
+
+  const sealProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.135, 0.0),
+    new THREE.Vector2(0.142, 0.018),
+    new THREE.Vector2(0.118, 0.036),
+    new THREE.Vector2(0.095, 0.038),
+    new THREE.Vector2(0.082, 0.022),
+    new THREE.Vector2(0.052, 0.022),
+    new THREE.Vector2(0.042, 0.034),
+    new THREE.Vector2(0.0, 0.036),
+  ];
+  const sealGeo = new THREE.LatheGeometry(sealProfile, 16);
+
+  cachedPropGeoTemplates = {
+    postGeo,
+    brushedHardwareGeo,
+    dialRingGeo,
+    dialFaceGeo,
+    dialNeedleGeo,
+    dialGlassGeo,
+    handwheelGeo,
+    ceramicGeo,
+    clayTrimGeo,
+    clothGeo,
+    clothTrimGeo,
+    noteGeo,
+    scrollDowelsGeo,
+    sealGeo,
+  };
+  return cachedPropGeoTemplates;
+}
+
+// Step 4 (Tech, Metals, Rust, Matte Plastic, Glass) & Step 5 (Ceramics, Velvet Fabrics, Translucent Paper)
+export function buildPropAndTechAssets(params: {
+  chapter: ChapterId;
+  mats: MaterialBank;
+  groundHeightAt: (x: number, z: number) => number;
+}): PropAndTechResult {
+  const { chapter, mats, groundHeightAt } = params;
+  const group = new THREE.Group();
+  const disposables: { dispose: () => void }[] = [];
+
+  // 1) Mechanical Micro-Valves / Gauges (Anisotropic Brushed Metal + Volumetric Rusted Collar + Matte Plastic + Glass Dial)
+  const baseValves: [number, number][] =
+    chapter === 6
+      ? [
+          [4.0, -10.0],
+          [-6.0, -7.0],
+          [16.5, -19.0],
+        ]
+      : chapter === 13
+        ? [
+            [11.0, -10.0],
+            [-11.0, -9.5],
+            [16.5, -19.0],
+          ]
+        : chapter === 10
+          ? [
+              [-8.5, -6.0],
+              [8.5, -6.0],
+              [-9.2, -14.0],
+              [-17.5, -16.0],
+              [17.5, -16.0],
+            ]
+          : chapter === 2 || chapter === 3 || chapter === 9
+            ? [
+                [-8.0, -6.0],
+                [8.0, -6.0],
+                [0.0, -14.0],
+                [-17.5, -16.0],
+                [17.5, -16.0],
+              ]
+            : chapter === 7 || chapter === 8
+              ? [[12.5, -16.5]]
+              : [
+                  [10.5, -8.5],
+                  [-16.5, -18.5],
+                ];
+  const valveSpots: [number, number][] = [
+    ...baseValves,
+    [-42.0, -34.0],
+    [44.0, 28.0],
+  ];
+
+  const tpl = getPropAssetTemplates();
+  const postGeo = tpl.postGeo.clone();
+  const brushedHardwareGeo = tpl.brushedHardwareGeo.clone();
+  const dialRingGeo = tpl.dialRingGeo.clone();
+  const dialFaceGeo = tpl.dialFaceGeo.clone();
+  const dialNeedleGeo = tpl.dialNeedleGeo.clone();
+  const dialGlassGeo = tpl.dialGlassGeo.clone();
+  const handwheelGeo = tpl.handwheelGeo.clone();
 
   const dialFaceMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
@@ -254,110 +418,37 @@ export function buildPropAndTechAssets(params: {
   if (chapter === 6 || chapter === 13) {
     const pipeGeo = new THREE.CylinderGeometry(1.1, 1.1, 22, 18);
     pipeGeo.rotateZ(Math.PI / 2.6);
-    const flangeGeo = new THREE.CylinderGeometry(1.32, 1.32, 0.34, 20);
-    flangeGeo.rotateZ(Math.PI / 2.6);
-    const pipe = new THREE.Mesh(pipeGeo, mats.brushedMetalMat);
-    pipe.position.set(4, 2.4, -12);
+    const baseFlangeGeo = new THREE.CylinderGeometry(1.32, 1.32, 0.34, 20);
+    baseFlangeGeo.rotateZ(Math.PI / 2.6);
     const flangeOffsets = [-6.5, 0, 6.5];
     const dirX = Math.sin(Math.PI / 2.6);
     const dirY = -Math.cos(Math.PI / 2.6);
+    const flangeParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < flangeOffsets.length; i++) {
       const off = flangeOffsets[i];
-      const flange = new THREE.Mesh(flangeGeo, mats.rustedMetalMat);
-      flange.position.set(4 + dirX * off, 2.4 + dirY * off, -12);
-      group.add(flange);
+      const part = toNonIndexedPart(baseFlangeGeo.clone());
+      part.translate(4 + dirX * off, 2.4 + dirY * off, -12);
+      flangeParts.push(part);
     }
-    disposables.push(pipeGeo, flangeGeo);
-    group.add(pipe);
+    baseFlangeGeo.dispose();
+    const flangesGeo = mergeGeometries(flangeParts, false);
+    for (let i = 0; i < flangeParts.length; i++) flangeParts[i].dispose();
+
+    const pipe = new THREE.Mesh(pipeGeo, mats.brushedMetalMat);
+    pipe.position.set(4, 2.4, -12);
+    const flangesMesh = new THREE.Mesh(flangesGeo, mats.rustedMetalMat);
+    disposables.push(pipeGeo, flangesGeo);
+    group.add(pipe, flangesMesh);
   }
 
   // 2) Step 5: Interior / Household Relics (Glazed Ceramic Pot Shards, Double-sided Velvet Cloth, Translucent Parchment)
-  const potPoints = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.55, 0.02),
-    new THREE.Vector2(0.75, 0.45),
-    new THREE.Vector2(0.66, 0.92),
-    new THREE.Vector2(0.78, 1.05),
-  ];
-  const ceramicGeo = new THREE.LatheGeometry(potPoints, 18, 0, Math.PI * 1.15);
-
-  const rimTop = new THREE.TorusGeometry(0.68, 0.07, 8, 16, Math.PI * 1.15);
-  rimTop.rotateX(Math.PI / 2);
-  rimTop.translate(0, 1.02, 0);
-  const rimFoot = new THREE.TorusGeometry(0.68, 0.07, 8, 16, Math.PI * 1.15);
-  rimFoot.rotateX(Math.PI / 2);
-  rimFoot.scale(0.8, 0.8, 0.8);
-  rimFoot.translate(0, 0.04, 0);
-  const clayRimParts = [toNonIndexedPart(rimTop), toNonIndexedPart(rimFoot)];
-  const clayTrimGeo = mergeGeometries(clayRimParts, false);
-  for (let i = 0; i < clayRimParts.length; i++) clayRimParts[i].dispose();
-
-  const clothGeo = new THREE.PlaneGeometry(1.4, 0.9, 6, 4);
-  clothGeo.rotateX(-Math.PI / 2);
-  const cPos = clothGeo.attributes.position;
-  for (let i = 0; i < cPos.count; i++) {
-    const x = cPos.getX(i);
-    const z = cPos.getZ(i);
-    cPos.setY(i, 0.06 + Math.sin(x * 4.2) * 0.05 + Math.cos(z * 5.0) * 0.04);
-  }
-  clothGeo.computeVertexNormals();
-
-  // Beveled golden braided border strips contouring the draped velvet edges
-  const braidShape = new THREE.Shape();
-  braidShape.moveTo(-0.72, -0.015);
-  braidShape.lineTo(0.72, -0.015);
-  braidShape.quadraticCurveTo(0.75, 0.0, 0.72, 0.025);
-  braidShape.lineTo(-0.72, 0.025);
-  braidShape.quadraticCurveTo(-0.75, 0.0, -0.72, -0.015);
-  const baseBraid = new THREE.ExtrudeGeometry(braidShape, {
-    depth: 0.036,
-    bevelEnabled: true,
-    bevelThickness: 0.01,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 6,
-  });
-  const trimFront = baseBraid.clone();
-  trimFront.translate(0, 0.075, 0.425);
-  const trimBack = baseBraid.clone();
-  trimBack.translate(0, 0.075, -0.455);
-  baseBraid.dispose();
-  const clothTrimParts = [toNonIndexedPart(trimFront), toNonIndexedPart(trimBack)];
-  const clothTrimGeo = mergeGeometries(clothTrimParts, false);
-  for (let i = 0; i < clothTrimParts.length; i++) clothTrimParts[i].dispose();
-
-  const noteGeo = new THREE.PlaneGeometry(0.9, 1.15, 4, 6);
-  noteGeo.rotateX(-Math.PI / 2);
-  const nPos = noteGeo.attributes.position;
-  for (let i = 0; i < nPos.count; i++) {
-    const z = nPos.getZ(i);
-    nPos.setY(i, 0.08 + Math.pow(z * 1.1, 2) * 0.16);
-  }
-  noteGeo.computeVertexNormals();
-
-  const dowelA = new THREE.CylinderGeometry(0.048, 0.048, 1.04, 10);
-  dowelA.rotateZ(Math.PI / 2);
-  dowelA.translate(0, 0.14, -0.58);
-  const dowelB = new THREE.CylinderGeometry(0.048, 0.048, 1.04, 10);
-  dowelB.rotateZ(Math.PI / 2);
-  dowelB.translate(0, 0.14, 0.58);
-  const dowelParts = [toNonIndexedPart(dowelA), toNonIndexedPart(dowelB)];
-  const scrollDowelsGeo = mergeGeometries(dowelParts, false);
-  for (let i = 0; i < dowelParts.length; i++) dowelParts[i].dispose();
-
-  // Stepped stamped wax seal with raised outer wax bead, stamped basin & signet boss
-  const sealProfile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.135, 0.0),
-    new THREE.Vector2(0.142, 0.018),
-    new THREE.Vector2(0.118, 0.036),
-    new THREE.Vector2(0.095, 0.038),
-    new THREE.Vector2(0.082, 0.022),
-    new THREE.Vector2(0.052, 0.022),
-    new THREE.Vector2(0.042, 0.034),
-    new THREE.Vector2(0.0, 0.036),
-  ];
-  const sealGeo = new THREE.LatheGeometry(sealProfile, 16);
+  const ceramicGeo = tpl.ceramicGeo.clone();
+  const clayTrimGeo = tpl.clayTrimGeo.clone();
+  const clothGeo = tpl.clothGeo.clone();
+  const clothTrimGeo = tpl.clothTrimGeo.clone();
+  const noteGeo = tpl.noteGeo.clone();
+  const scrollDowelsGeo = tpl.scrollDowelsGeo.clone();
+  const sealGeo = tpl.sealGeo.clone();
   const goldTrimMat = new THREE.MeshStandardMaterial({
     color: 0xd9a441,
     roughness: 0.34,

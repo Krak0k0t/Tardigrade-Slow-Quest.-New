@@ -83,13 +83,17 @@ export interface MaterialBank {
     uWetness: { value: number };
     uPlayerPos: { value: THREE.Vector3 };
     uSonarPulse: { value: number };
+    uWind: { value: THREE.Vector2 };
+    uPlayerWake: { value: number };
   };
   createSwayingGrassMaterial: (baseHex: number) => THREE.MeshStandardMaterial;
   applyTerrainDappleShader: (mat: THREE.MeshStandardMaterial, mode: 'canopy' | 'caustic') => void;
   applyBioRimShader: (mat: THREE.MeshPhysicalMaterial, key: string, rimHex: number, rimStrength: number) => void;
+  applyBioCausticShader: (mat: THREE.MeshPhysicalMaterial, key: string, strength?: number) => void;
   updateWindTime: (time: number) => void;
+  updateWindVector: (wx: number, wz: number) => void;
   updateWetness: (wetness: number) => void;
-  updatePlayerInteraction: (pos: THREE.Vector3, sonarProgress: number) => void;
+  updatePlayerInteraction: (pos: THREE.Vector3, sonarProgress: number, wakeImpulse?: number) => void;
   dispose: () => void;
 }
 
@@ -1374,9 +1378,11 @@ function buildMaterialBankFromBundles(
     uWetness: { value: 0.35 },
     uPlayerPos: { value: new THREE.Vector3(0, 0, 5.5) },
     uSonarPulse: { value: 0 },
+    uWind: { value: new THREE.Vector2(0.4, -0.25) },
+    uPlayerWake: { value: 0 },
   };
 
-  const applyAnimatedWaterShader = (mat: THREE.MeshPhysicalMaterial, key: string, strength: number) => {
+  const applyAnimatedWaterShader = (mat: THREE.MeshPhysicalMaterial, key: string, strength = 1.0) => {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = grassUniforms.uTime;
       shader.vertexShader =
@@ -1395,7 +1401,10 @@ function buildMaterialBankFromBundles(
           float aqOneMinus = max(1.0 - abs(dot(normalize(normal), aqView)), 0.0001);
           float aqFresnel = aqOneMinus * aqOneMinus * sqrt(aqOneMinus);
           float aqWave = 0.5 + 0.5 * sin(vAquaPos.x * 4.8 + uTime * 2.0) * cos(vAquaPos.z * 4.4 - uTime * 1.6);
-          totalEmissiveRadiance += vec3(0.07, 0.36, 0.52) * (aqFresnel * 0.85 + aqWave * 0.24) * ${strength.toFixed(2)};`
+          float aqRing = sin(length(vAquaPos.xz) * 7.2 - uTime * 2.3 + aqWave * 1.35);
+          float aqCaustic = max(0.0, aqRing);
+          aqCaustic = aqCaustic * aqCaustic * aqCaustic;
+          totalEmissiveRadiance += vec3(0.08, 0.42, 0.62) * (aqFresnel * 0.85 + aqWave * 0.22 + aqCaustic * 0.34) * ${strength.toFixed(2)};`
         );
     };
     mat.customProgramCacheKey = () => key;
@@ -1437,7 +1446,7 @@ function buildMaterialBankFromBundles(
     opacity: isSoftwareGl ? 0.48 : 0.98,
     depthWrite: false,
   });
-  applyAnimatedWaterShader(dewSanctuaryShellMat, 'dew-shell-caustic-v1', 1.15);
+  applyAnimatedWaterShader(dewSanctuaryShellMat, 'dew-shell-caustic-v2', 1.18);
 
   const lucyMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0xa5f3fc),
@@ -1452,7 +1461,7 @@ function buildMaterialBankFromBundles(
     transparent: true,
     opacity: isSoftwareGl ? 0.86 : 0.96,
   });
-  applyAnimatedWaterShader(lucyMat, 'lucy-caustic-v1', 0.95);
+  applyAnimatedWaterShader(lucyMat, 'lucy-caustic-v2', 0.98);
 
   const algaeMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0x4ade80),
@@ -1762,54 +1771,64 @@ function buildMaterialBankFromBundles(
       shader.uniforms.uTime = grassUniforms.uTime;
       shader.uniforms.uPlayerPos = grassUniforms.uPlayerPos;
       shader.uniforms.uSonarPulse = grassUniforms.uSonarPulse;
+      shader.uniforms.uWind = grassUniforms.uWind;
+      shader.uniforms.uPlayerWake = grassUniforms.uPlayerWake;
       shader.vertexShader =
-        `uniform float uTime;\nuniform vec3 uPlayerPos;\nuniform float uSonarPulse;\nvarying float vBladeTip;\nvarying float vSonarGlow;\n` +
+        `uniform float uTime;\nuniform vec3 uPlayerPos;\nuniform float uSonarPulse;\nuniform vec2 uWind;\nuniform float uPlayerWake;\nvarying float vBladeTip;\nvarying float vBladeTipSq;\nvarying float vSonarGlow;\n` +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           float tipFactor = clamp(position.y / 0.95, 0.0, 1.0);
+          float tipSq = tipFactor * tipFactor;
           vBladeTip = tipFactor;
+          vBladeTipSq = tipSq;
           float phase = position.x * 2.3 + position.z * 1.9;
+          float gustBand = 0.0;
           float sonarGlow = 0.0;
           #ifdef USE_INSTANCING
             vec3 instBase = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
             phase += instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.35;
+            gustBand = sin(uTime * 1.9 + dot(instBase.xz, vec2(0.22, -0.17))) * 0.35 + 0.65;
             vec2 away = instBase.xz - uPlayerPos.xz;
             float distSq = dot(away, away);
-            if (distSq < 3.4225) {
+            float wakeRadius = 1.85 + uPlayerWake * 1.1;
+            if (distSq < wakeRadius * wakeRadius) {
               float dist = sqrt(distSq);
               vec2 pushDir = dist > 0.01 ? away / dist : vec2(1.0, 0.0);
-              float bend = smoothstep(1.85, 0.25, dist) * 0.42 * tipFactor;
-              vec3 worldPush = vec3(pushDir.x * bend, -bend * 0.18, pushDir.y * bend);
+              float bendAmp = 0.42 + uPlayerWake * 0.36;
+              float bend = smoothstep(wakeRadius, 0.25, dist) * bendAmp * tipFactor;
+              vec3 worldPush = vec3(pushDir.x * bend, -bend * 0.2, pushDir.y * bend);
               float invScaleSq = 1.0 / max(0.25, dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz));
               transformed += (worldPush * mat3(instanceMatrix)) * invScaleSq;
+              sonarGlow += smoothstep(wakeRadius, 0.35, dist) * uPlayerWake * 0.16;
             }
             if (uSonarPulse > 0.005) {
               float ringR = uSonarPulse * 14.5;
               if (abs(distSq - ringR * ringR) < ringR * 5.0 + 6.0) {
                 float dist = sqrt(distSq);
-                sonarGlow = smoothstep(2.4, 0.0, abs(dist - ringR)) * (1.0 - uSonarPulse * 0.55);
+                sonarGlow += smoothstep(2.4, 0.0, abs(dist - ringR)) * (1.0 - uSonarPulse * 0.55);
               }
             }
+          #else
+            gustBand = 0.65;
           #endif
           vSonarGlow = sonarGlow;
-          transformed.x += sin(uTime * 1.45 + phase) * 0.085 * tipFactor * tipFactor;
-          transformed.z += cos(uTime * 1.15 + phase * 0.8) * 0.065 * tipFactor * tipFactor;`
+          transformed.x += (sin(uTime * 1.45 + phase) * 0.085 + uWind.x * 0.055 * gustBand) * tipSq;
+          transformed.z += (cos(uTime * 1.15 + phase * 0.8) * 0.065 + uWind.y * 0.055 * gustBand) * tipSq;`
         );
       shader.fragmentShader =
-        `varying float vBladeTip;\nvarying float vSonarGlow;\n` +
+        `varying float vBladeTip;\nvarying float vBladeTipSq;\nvarying float vSonarGlow;\n` +
         shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
           float rimBase = max(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 0.0);
           float leafRim = rimBase * rimBase;
-          float tipSq = vBladeTip * vBladeTip;
-          totalEmissiveRadiance += vec3(0.11, 0.42, 0.46) * tipSq;
-          totalEmissiveRadiance += vec3(0.05, 0.16, 0.22) * leafRim * vBladeTip;
+          totalEmissiveRadiance += vec3(0.11, 0.42, 0.46) * vBladeTipSq;
+          totalEmissiveRadiance += vec3(0.06, 0.21, 0.27) * leafRim * vBladeTip;
           totalEmissiveRadiance += vec3(0.18, 0.72, 0.85) * vSonarGlow * (0.4 + 0.6 * vBladeTip);`
         );
     };
-    mat.customProgramCacheKey = () => `swaying-grass-aaa-v5-${baseHex}`;
+    mat.customProgramCacheKey = () => 'swaying-grass-aaa-v8';
     grassMatCache.set(baseHex, mat);
     createdGrassMats.push(mat);
     return mat;
@@ -1823,59 +1842,80 @@ function buildMaterialBankFromBundles(
       shader.uniforms.uPlayerPos = grassUniforms.uPlayerPos;
       shader.uniforms.uSonarPulse = grassUniforms.uSonarPulse;
       shader.vertexShader =
-        `varying vec3 vTerrainWorldPos;\n` +
+        `varying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldN;\n` +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          vTerrainWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`
+          vTerrainWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          vTerrainWorldN = normalize(mat3(modelMatrix) * objectNormal);`
         );
       shader.fragmentShader =
-        `uniform float uTime;\nuniform float uWetness;\nuniform vec3 uPlayerPos;\nuniform float uSonarPulse;\nvarying vec3 vTerrainWorldPos;\n` +
-        shader.fragmentShader.replace(
-          '#include <emissivemap_fragment>',
-          mode === 'canopy'
-            ? `#include <emissivemap_fragment>
-            float d1 = sin(vTerrainWorldPos.x * 0.42 + uTime * 0.28) * cos(vTerrainWorldPos.z * 0.39 - uTime * 0.22);
-            float d2 = sin((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.68 - uTime * 0.35);
-            float canopyLight = smoothstep(-0.65, 0.75, d1 * 0.65 + d2 * 0.35);
-            float dewRimB = max(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 0.0);
-            float dewRim = dewRimB * dewRimB * dewRimB;
-            float dewGlint = 0.0;
-            if (uWetness > 0.02) {
-              float glintWave = max(sin(vTerrainWorldPos.x * 3.1 + vTerrainWorldPos.z * 2.7 + uTime * 0.75), 0.0);
-              float glint2 = glintWave * glintWave;
-              float glint4 = glint2 * glint2;
-              dewGlint = glint4 * glint4 * uWetness * canopyLight;
-            }
-            float sonarRing = 0.0;
-            if (uSonarPulse > 0.005) {
-              float sonarDist = length(vTerrainWorldPos.xz - uPlayerPos.xz);
-              sonarRing = smoothstep(2.0, 0.0, abs(sonarDist - uSonarPulse * 14.5)) * (1.0 - uSonarPulse * 0.65);
-            }
-            diffuseColor.rgb *= mix(0.78, 1.15, canopyLight);
-            totalEmissiveRadiance += vec3(0.015, 0.045, 0.055) * (canopyLight * canopyLight);
-            totalEmissiveRadiance += vec3(0.04, 0.12, 0.17) * dewRim * (0.55 + uWetness * 0.9) * canopyLight;
-            totalEmissiveRadiance += vec3(0.06, 0.18, 0.22) * dewGlint * 0.45;
-            totalEmissiveRadiance += vec3(0.10, 0.45, 0.58) * sonarRing * 0.65;`
-            : `#include <emissivemap_fragment>
-            float c1 = sin(vTerrainWorldPos.x * 1.45 + uTime * 0.95) * cos(vTerrainWorldPos.z * 1.35 - uTime * 0.8);
-            float c2 = cos((vTerrainWorldPos.x + vTerrainWorldPos.z) * 1.85 - uTime * 1.1);
-            float causticBase = max(1.0 - abs(c1 + c2) * 0.65, 0.0);
-            float caustic2 = causticBase * causticBase;
-            float caustic = caustic2 * caustic2;
-            float wetRimBase = max(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 0.0);
-            float wetRim = wetRimBase * wetRimBase * sqrt(max(wetRimBase, 0.0001));
-            float microRipple = 0.5 + 0.5 * sin(vTerrainWorldPos.x * 2.9 - vTerrainWorldPos.z * 2.4 + uTime * 1.35);
-            float sonarRing = 0.0;
-            if (uSonarPulse > 0.005) {
-              float sonarDist = length(vTerrainWorldPos.xz - uPlayerPos.xz);
-              sonarRing = smoothstep(2.0, 0.0, abs(sonarDist - uSonarPulse * 14.5)) * (1.0 - uSonarPulse * 0.65);
-            }
-            totalEmissiveRadiance += vec3(0.06, 0.23, 0.32) * caustic * (0.72 + uWetness * 0.48) + vec3(0.04, 0.14, 0.20) * wetRim * (0.65 + uWetness * 0.6 + microRipple * 0.12);
-            totalEmissiveRadiance += vec3(0.12, 0.50, 0.66) * sonarRing * 0.70;`
-        );
+        `uniform float uTime;\nuniform float uWetness;\nuniform vec3 uPlayerPos;\nuniform float uSonarPulse;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldN;\n` +
+        shader.fragmentShader
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            float tFlatness = smoothstep(0.55, 0.96, vTerrainWorldN.y);
+            float tWetFilm = clamp(uWetness * tFlatness * (mode_wet_scale), 0.0, 0.55);
+            roughnessFactor = clamp(roughnessFactor - tWetFilm * 0.34, 0.22, 1.0);`
+              .replace('mode_wet_scale', mode === 'caustic' ? '0.92' : '0.68')
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            mode === 'canopy'
+              ? `#include <emissivemap_fragment>
+              float d1 = sin(vTerrainWorldPos.x * 0.42 + uTime * 0.28) * cos(vTerrainWorldPos.z * 0.39 - uTime * 0.22);
+              float d2 = sin((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.68 - uTime * 0.35);
+              float canopyLight = smoothstep(-0.65, 0.78, d1 * 0.65 + d2 * 0.35);
+              float flatMask = smoothstep(0.52, 0.95, vTerrainWorldN.y);
+              float dewRimB = max(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 0.0);
+              float dewRim = dewRimB * dewRimB * dewRimB;
+              float dewGlint = 0.0;
+              if (uWetness > 0.02) {
+                float glintWave = max(sin(vTerrainWorldPos.x * 3.1 + vTerrainWorldPos.z * 2.7 + uTime * 0.75), 0.0);
+                float glint2 = glintWave * glintWave;
+                float glint4 = glint2 * glint2;
+                dewGlint = glint4 * glint4 * uWetness * canopyLight * flatMask;
+              }
+              float sonarRing = 0.0;
+              if (uSonarPulse > 0.005) {
+                float sonarDist = length(vTerrainWorldPos.xz - uPlayerPos.xz);
+                sonarRing = smoothstep(2.0, 0.0, abs(sonarDist - uSonarPulse * 14.5)) * (1.0 - uSonarPulse * 0.65);
+              }
+              // Keep shadow troughs velvety & readable while adding warm emerald moss bounce in pools
+              diffuseColor.rgb *= mix(0.86, 1.18, canopyLight);
+              totalEmissiveRadiance += vec3(0.022, 0.056, 0.036) * (canopyLight * canopyLight) * (0.65 + 0.35 * flatMask);
+              totalEmissiveRadiance += vec3(0.04, 0.115, 0.145) * dewRim * (0.48 + uWetness * 0.85) * canopyLight * flatMask;
+              totalEmissiveRadiance += vec3(0.07, 0.18, 0.21) * dewGlint * 0.42;
+              totalEmissiveRadiance += vec3(0.10, 0.45, 0.58) * sonarRing * 0.65;`
+              : `#include <emissivemap_fragment>
+              float c1 = sin(vTerrainWorldPos.x * 1.45 + uTime * 0.95) * cos(vTerrainWorldPos.z * 1.35 - uTime * 0.8);
+              float c2 = cos((vTerrainWorldPos.x + vTerrainWorldPos.z) * 1.85 - uTime * 1.1);
+              float c3 = sin((vTerrainWorldPos.x * 2.35 - vTerrainWorldPos.z * 2.15) + uTime * 1.25);
+              float causticBase = max(1.0 - abs(c1 + c2 * 0.82 + c3 * 0.25) * 0.62, 0.0);
+              float caustic2 = causticBase * causticBase;
+              float caustic = caustic2 * caustic2;
+              float flatMask = smoothstep(0.50, 0.94, vTerrainWorldN.y);
+              float wetRimBase = max(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 0.0);
+              float wetRim = wetRimBase * wetRimBase * sqrt(max(wetRimBase, 0.0001));
+              float microRipple = 0.5 + 0.5 * sin(vTerrainWorldPos.x * 2.9 - vTerrainWorldPos.z * 2.4 + uTime * 1.35);
+              float shoreBand = smoothstep(0.28, 0.02, abs(vTerrainWorldPos.y - 0.16));
+              float shoreWave = max(sin(vTerrainWorldPos.y * 16.0 - uTime * 2.1 + c1 * 2.2), 0.0);
+              float shoreCaustic = shoreBand * shoreWave * shoreWave * flatMask;
+              float sonarRing = 0.0;
+              if (uSonarPulse > 0.005) {
+                float sonarDist = length(vTerrainWorldPos.xz - uPlayerPos.xz);
+                sonarRing = smoothstep(2.0, 0.0, abs(sonarDist - uSonarPulse * 14.5)) * (1.0 - uSonarPulse * 0.65);
+              }
+              // Balanced luminous aqua-mint caustics with softer troughs and dry-crest vs wet-hollow contrast
+              diffuseColor.rgb *= mix(0.92, 1.10, caustic * flatMask);
+              totalEmissiveRadiance += vec3(0.058, 0.21, 0.25) * caustic * (0.58 + uWetness * 0.42) * (0.45 + 0.55 * flatMask);
+              totalEmissiveRadiance += vec3(0.085, 0.29, 0.34) * shoreCaustic * (0.55 + 0.45 * uWetness);
+              totalEmissiveRadiance += vec3(0.042, 0.135, 0.185) * wetRim * (0.55 + uWetness * 0.55 + microRipple * 0.10) * flatMask;
+              totalEmissiveRadiance += vec3(0.12, 0.50, 0.66) * sonarRing * 0.70;`
+          );
     };
-    mat.customProgramCacheKey = () => `terrain-dapple-v7-${mode}`;
+    mat.customProgramCacheKey = () => `terrain-dapple-v9-${mode}`;
   };
 
   // Cinematic macro dual-tone subsurface cuticle, reactive wetness glaze & cool biological Fresnel rim shader
@@ -1903,14 +1943,15 @@ function buildMaterialBankFromBundles(
           float bio2 = bioOneMinus * bioOneMinus;
           float bioFresnel = bio2 * sqrt(bioOneMinus);
           float wetSheen = bio2 * bio2 * uWetness;
-          vec3 wetFilmTint = mix(uRimCol, vec3(0.55, 0.92, 1.0), 0.32 * uWetness);
-          float subSurfaceWrap = smoothstep(-0.25, 0.75, dot(bioN, vec3(0.354, 0.728, 0.587)));
+          vec3 wetFilmTint = mix(uRimCol, vec3(0.55, 0.92, 1.0), 0.36 * uWetness);
+          float subSurfaceWrap = smoothstep(-0.25, 0.78, dot(bioN, vec3(0.354, 0.728, 0.587)));
+          float backRimMask = smoothstep(-0.35, 0.65, -bioView.z * 0.5 + 0.5);
           float bioBreath = 0.88 + 0.12 * sin(uTime * 1.9);
-          totalEmissiveRadiance += uRimCol * (bioFresnel * uRimStrength * bioBreath) + wetFilmTint * (wetSheen * 0.36);
-          totalEmissiveRadiance += diffuseColor.rgb * subSurfaceWrap * (uRimStrength * 0.25) * (0.45 + 0.55 * bioFresnel);`
+          totalEmissiveRadiance += uRimCol * (bioFresnel * uRimStrength * (0.85 + 0.32 * backRimMask) * bioBreath) + wetFilmTint * (wetSheen * 0.38);
+          totalEmissiveRadiance += diffuseColor.rgb * subSurfaceWrap * (uRimStrength * 0.26) * (0.45 + 0.55 * bioFresnel);`
         );
     };
-    mat.customProgramCacheKey = () => `bio-rim-v5-${key}`;
+    mat.customProgramCacheKey = () => `bio-rim-v6-${key}`;
   };
 
   const mossPlaqueMat = new THREE.MeshStandardMaterial({
@@ -2087,15 +2128,23 @@ function buildMaterialBankFromBundles(
     createSwayingGrassMaterial,
     applyTerrainDappleShader,
     applyBioRimShader,
+    applyBioCausticShader: applyAnimatedWaterShader,
     updateWindTime: (time: number) => {
       grassUniforms.uTime.value = time;
     },
-    updateWetness: (wetness: number) => {
-      grassUniforms.uWetness.value = Math.max(0, Math.min(1, wetness));
+    updateWindVector: (wx: number, wz: number) => {
+      grassUniforms.uWind.value.set(wx, wz);
     },
-    updatePlayerInteraction: (pos: THREE.Vector3, sonarProgress: number) => {
+    updateWetness: (wetness: number) => {
+      const clamped = wetness < 0 ? 0 : wetness > 1 ? 1 : wetness;
+      if (Math.abs(grassUniforms.uWetness.value - clamped) > 0.0005) {
+        grassUniforms.uWetness.value = clamped;
+      }
+    },
+    updatePlayerInteraction: (pos: THREE.Vector3, sonarProgress: number, wakeImpulse = 0) => {
       grassUniforms.uPlayerPos.value.copy(pos);
       grassUniforms.uSonarPulse.value = Math.max(0, Math.min(1, sonarProgress));
+      grassUniforms.uPlayerWake.value = Math.max(0, Math.min(1.5, wakeImpulse));
     },
     dispose: () => {
       for (let i = 0; i < allDisposables.length; i++) {

@@ -106,7 +106,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
     const pickSectorFromPointer = (px: number, py: number, cx: number, cy: number): RadialActionId | null => {
       const dx = px - cx;
       const dy = py - cy;
-      if (Math.hypot(dx, dy) < 22) return null;
+      if (dx * dx + dy * dy < 484) return null;
       // Angle 0 at top (-Y), clockwise 0..360
       let deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
       if (deg < 0) deg += 360;
@@ -117,7 +117,8 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      cursorRef.current = { x: e.clientX, y: e.clientY };
+      cursorRef.current.x = e.clientX;
+      cursorRef.current.y = e.clientY;
       if (openRef.current) {
         const next = pickSectorFromPointer(
           e.clientX,
@@ -125,8 +126,10 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
           centerRef.current.x,
           centerRef.current.y
         );
-        hoveredRef.current = next;
-        setHoveredId(next);
+        if (hoveredRef.current !== next) {
+          hoveredRef.current = next;
+          setHoveredId(next);
+        }
       }
     };
 

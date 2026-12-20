@@ -67,6 +67,7 @@ import { getViewportLayoutMode } from './game/cameraMath';
 
 const SETTINGS_KEY = 'tardigrade_settings_v1';
 const SAVE_KEY = 'tardigrade_save_v1';
+const ACTIVE_PLAY_SESSION_KEY = 'tardigrade_active_play_v1';
 
 const LOAD_STAGE_LABELS: Record<string, [string, string]> = {
   webgl_renderer: ['Инициализация WebGL…', 'Initializing WebGL…'],
@@ -177,8 +178,19 @@ export default function App() {
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('autostart') === '1';
 
+  const shouldResumeActiveSession =
+    typeof window !== 'undefined' &&
+    !initialAutostart &&
+    (() => {
+      try {
+        return sessionStorage.getItem(ACTIVE_PLAY_SESSION_KEY) === '1' && initialSaveBundle.exists;
+      } catch {
+        return false;
+      }
+    })();
+
   const [screenState, setScreenState] = useState<GameScreenState>(
-    initialAutostart ? 'playing' : 'title'
+    initialAutostart || shouldResumeActiveSession ? 'playing' : 'title'
   );
   const [showSettings, setShowSettings] = useState(false);
   const [showJournal, setShowJournal] = useState(false);
@@ -191,6 +203,7 @@ export default function App() {
   const [exitUnlockBanner, setExitUnlockBanner] = useState(false);
   const [goldenFlash, setGoldenFlash] = useState(false);
   const [webglError, setWebglError] = useState<boolean>(false);
+  const [webglContextLost, setWebglContextLost] = useState<boolean>(false);
   const [loadProgress, setLoadProgress] = useState<{
     percent: number;
     stage: string;
@@ -248,6 +261,7 @@ export default function App() {
     guideMode: saveState.guideMode ?? 'full',
     edgeArrow: null,
     targetDistance: null,
+    targetBearingRad: null,
     targetKind: null,
   });
 
@@ -441,7 +455,12 @@ export default function App() {
       const curLang = settingsRef.current.language;
       const isRu = curLang === 'ru' || curLang === 'uk';
       const pPos = engineRef.current?.getPlayerPosition();
-      const dist = pPos ? Math.hypot(pPos.x - pos.x, pPos.z - pos.z) : 1.5;
+      let dist = 1.5;
+      if (pPos) {
+        const dx = pPos.x - pos.x;
+        const dz = pPos.z - pos.z;
+        dist = Math.sqrt(dx * dx + dz * dz);
+      }
 
       // Record ch5SushenMet immediately when waking Susya so HUD objective updates smoothly
       if (nodeId === 's_bundle_1' && !curSave.puzzles.ch5SushenMet) {
@@ -473,16 +492,28 @@ export default function App() {
     [commitSave]
   );
 
-  // Mirror state to document.body.dataset.state & loadPercent
+  // Mirror state to document.body.dataset.state & track active play session across unexpected reloads
   useEffect(() => {
     document.body.dataset.state = screenState;
+    try {
+      if (screenState === 'playing' || screenState === 'paused') {
+        sessionStorage.setItem(ACTIVE_PLAY_SESSION_KEY, '1');
+      } else if (screenState === 'title' || screenState === 'gameover') {
+        sessionStorage.removeItem(ACTIVE_PLAY_SESSION_KEY);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
   }, [screenState]);
 
   useEffect(() => {
     document.body.dataset.loadPercent = String(Math.round(loadProgress.percent));
     if (!loadProgress.ready) {
       setShowLoadBar(true);
-      return;
+      const watchdog = window.setTimeout(() => {
+        setLoadProgress((prev) => (prev.ready ? prev : { percent: 100, stage: 'ready', ready: true }));
+      }, 12000);
+      return () => window.clearTimeout(watchdog);
     }
     const timer = window.setTimeout(() => setShowLoadBar(false), 450);
     return () => window.clearTimeout(timer);
@@ -506,9 +537,12 @@ export default function App() {
       ) => {
         susyaNodeRef.current = null;
         const pPos = engineRef.current?.getPlayerPosition();
-        const dist = pPos
-          ? Math.hypot(pPos.x - item.position.x, pPos.z - item.position.z)
-          : 1.5;
+        let dist = 1.5;
+        if (pPos) {
+          const dx = pPos.x - item.position.x;
+          const dz = pPos.z - item.position.z;
+          dist = Math.sqrt(dx * dx + dz * dz);
+        }
         setDialogue({
           ...payload,
           sourcePos: { x: item.position.x, y: item.position.y, z: item.position.z },
@@ -1602,6 +1636,7 @@ export default function App() {
           setDialogue(null);
         },
         onLoadProgress: (progress) => setLoadProgress(progress),
+        onContextLost: (lost) => setWebglContextLost(lost),
         onTogglePause: () => {
           if (showSettingsRef.current) {
             setShowSettings(false);
@@ -1912,6 +1947,14 @@ export default function App() {
       commitSave((prev) => ({ ...prev, guideMode: mode })),
     [commitSave]
   );
+  const handleToggleGuideMode = useCallback(
+    () =>
+      commitSave((prev) => ({
+        ...prev,
+        guideMode: (prev.guideMode ?? 'full') === 'off' ? 'full' : 'off',
+      })),
+    [commitSave]
+  );
   const handleInterludeContinue = useCallback(() => {
     const prevCh = saveRef.current.chapter;
     const next = advanceToNextChapter(saveRef.current);
@@ -2095,6 +2138,16 @@ export default function App() {
         </div>
       )}
 
+      {!webglError && webglContextLost && (
+        <div
+          role="status"
+          data-testid="webgl-context-restoring"
+          className="fixed inset-x-4 top-16 z-40 mx-auto max-w-md rounded-xl bg-[#0b1914]/95 border border-cyan-300/40 px-4 py-2.5 text-xs sm:text-sm text-cyan-100 text-center shadow-xl"
+        >
+          {t.webglRestoringLabel}
+        </div>
+      )}
+
       {!webglError && showLoadBar && (
         <div
           data-testid="loading-progress-bar"
@@ -2102,7 +2155,7 @@ export default function App() {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(loadProgress.percent)}
-          className={`pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[min(90vw,320px)] rounded-xl bg-[#0a1410]/95 border border-emerald-400/30 px-3.5 py-2.5 shadow-2xl transition-opacity duration-300 ${
+          className={`pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-[min(90vw,320px)] rounded-xl bg-[#0a1410]/95 border border-emerald-400/30 px-3.5 py-2.5 shadow-2xl transition-opacity duration-300 ${
             loadProgress.ready ? 'opacity-0' : 'opacity-100'
           }`}
         >
@@ -2135,6 +2188,7 @@ export default function App() {
           onOpenSettings={handleOpenSettings}
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
+          onToggleGuideMode={handleToggleGuideMode}
         />
       )}
 
@@ -2170,6 +2224,7 @@ export default function App() {
           onNameDroplet={handleNameDroplet}
           onCloseDialogue={handleCloseDialogue}
           onProceedNextChapter={handleProceedNextChapter}
+          onToggleGuideMode={handleToggleGuideMode}
         />
       )}
 
@@ -2194,6 +2249,7 @@ export default function App() {
           onReturnToMenu={handleReturnToMenu}
           onStartNgPlus={startNewGame}
           onOpenDen={handleOpenDenFromPause}
+          onToggleGuideMode={handleToggleGuideMode}
         />
       )}
 

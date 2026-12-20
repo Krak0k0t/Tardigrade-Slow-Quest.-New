@@ -44,7 +44,11 @@ export function useInputMode(): InputMode {
   modeRef.current = inputMode;
 
   const lastTouchMsRef = useRef<number>(0);
-  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
+  const lastMouseRef = useRef<{ hasPrev: boolean; x: number; y: number }>({
+    hasPrev: false,
+    x: 0,
+    y: 0,
+  });
   const hasGamepadRef = useRef<boolean>(hasAnyConnectedGamepad());
 
   useEffect(() => {
@@ -140,10 +144,17 @@ export function useInputMode(): InputMode {
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      const nowMs = performance.now();
       const prev = lastMouseRef.current;
-      const delta = prev ? Math.hypot(e.clientX - prev.x, e.clientY - prev.y) : 0;
-      lastMouseRef.current = { x: e.clientX, y: e.clientY };
+      const dx = prev.hasPrev ? e.clientX - prev.x : 0;
+      const dy = prev.hasPrev ? e.clientY - prev.y : 0;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+      prev.hasPrev = true;
+
+      if (modeRef.current === 'desktop') return;
+
+      const delta = dx !== 0 || dy !== 0 ? Math.sqrt(dx * dx + dy * dy) : 0;
+      const nowMs = performance.now();
 
       const fromTouchEvent = Boolean(
         (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
@@ -157,7 +168,8 @@ export function useInputMode(): InputMode {
           nowMs,
           mouseDeltaPx: delta,
           fromTouchEvent,
-          isPrimaryTouchDevice: detectIsPrimaryTouchDevice(),
+          isPrimaryTouchDevice:
+            modeRef.current === 'touch' ? detectIsPrimaryTouchDevice() : false,
         })
       );
     };

@@ -416,3 +416,64 @@ export function writeInstanceZRotTRS(
   arr[o + 14] = z;
   arr[o + 15] = 1;
 }
+
+/**
+ * Computes the target camera FOV smoothly scaled by actual movement speed,
+ * glide aerodynamics, tun/jelly state compression, and tactile FOV kicks.
+ */
+export function computeDynamicFovTarget(
+  baseFov: number,
+  moveSpeed: number,
+  isTun: boolean,
+  isJelly: boolean,
+  isGliding: boolean,
+  fovKick: number
+): number {
+  const safeBase = Number.isFinite(baseFov) ? baseFov : 42;
+  const safeSpeed = Number.isFinite(moveSpeed) ? Math.max(0, moveSpeed) : 0;
+  const safeKick = Number.isFinite(fovKick) ? fovKick : 0;
+
+  let delta = 0;
+  if (isTun) {
+    delta = -3.2;
+  } else if (isJelly) {
+    delta = -1.8;
+  } else {
+    const speedT = Math.min(1, safeSpeed / 4.2);
+    // Ease-out curve so delicate creeping opens gently and brisk sprints feel expansive
+    delta = speedT * (2 - speedT) * 2.6 + (isGliding ? 2.4 : 0);
+  }
+  const raw = safeBase + delta + safeKick;
+  return Math.max(28, Math.min(74, raw));
+}
+
+/**
+ * Computes a terrain-safe camera Y with smooth upward slope damping and
+ * predictive rise lookahead while preserving a hard anti-clip safety floor.
+ */
+export function computeCameraFloorClearanceY(
+  currentY: number,
+  groundY: number,
+  prevGroundY: number,
+  minClearance: number,
+  dt: number
+): number {
+  const safeGround = Number.isFinite(groundY) ? groundY : 0;
+  const safeClearance = Number.isFinite(minClearance) && minClearance > 0 ? minClearance : 0.65;
+  const safeCurrent = Number.isFinite(currentY) ? currentY : safeGround + safeClearance;
+  const safePrevGround = Number.isFinite(prevGroundY) ? prevGroundY : safeGround;
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0.016;
+
+  const slopeRise = Math.max(0, safeGround - safePrevGround);
+  const lookahead = Math.min(0.45, slopeRise * 1.4);
+  const desiredMinY = safeGround + safeClearance + lookahead;
+  const hardFloorY = safeGround + safeClearance * 0.55;
+
+  if (safeCurrent >= desiredMinY) {
+    return safeCurrent;
+  }
+  const damp = 1 - Math.exp(-12.0 * safeDt);
+  const liftedY = safeCurrent + (desiredMinY - safeCurrent) * damp;
+  return Math.max(hardFloorY, liftedY);
+}
+

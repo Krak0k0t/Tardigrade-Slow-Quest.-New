@@ -317,22 +317,33 @@ export const THERMAL_UPDRAFT_COLUMNS: Partial<Record<ChapterId, readonly (readon
   ],
 };
 
+export interface ThermalUpdraftResult {
+  active: boolean;
+  liftVelocity: number;
+}
+
 export function evaluateThermalUpdraft(
   chapter: ChapterId,
   x: number,
-  z: number
-): { active: boolean; liftVelocity: number } {
+  z: number,
+  out?: ThermalUpdraftResult
+): ThermalUpdraftResult {
+  const res = out ?? { active: false, liftVelocity: 0 };
+  res.active = false;
+  res.liftVelocity = 0;
   const cols = THERMAL_UPDRAFT_COLUMNS[chapter];
-  if (!cols) return { active: false, liftVelocity: 0 };
+  if (!cols || !Number.isFinite(x) || !Number.isFinite(z)) return res;
   for (let i = 0; i < cols.length; i++) {
     const col = cols[i];
     const dx = x - col[0];
     const dz = z - col[1];
     if (dx * dx + dz * dz <= col[2] * col[2]) {
-      return { active: true, liftVelocity: col[3] };
+      res.active = true;
+      res.liftVelocity = col[3];
+      return res;
     }
   }
-  return { active: false, liftVelocity: 0 };
+  return res;
 }
 
 export const DEW_BOUNCE_PADS: Partial<Record<ChapterId, readonly (readonly [number, number, number])[]>> = {
@@ -348,7 +359,7 @@ export const DEW_BOUNCE_PADS: Partial<Record<ChapterId, readonly (readonly [numb
 
 export function evaluateDewPadBounce(chapter: ChapterId, x: number, z: number): boolean {
   const pads = DEW_BOUNCE_PADS[chapter];
-  if (!pads) return false;
+  if (!pads || !Number.isFinite(x) || !Number.isFinite(z)) return false;
   for (let i = 0; i < pads.length; i++) {
     const p = pads[i];
     const dx = x - p[0];
@@ -379,27 +390,36 @@ export function evaluateMicroClimate(
   out?: MicroClimateResult
 ): MicroClimateResult {
   const res = out ?? { kind: 'neutral' as MicroClimateKind, drainFactor: 1.0 };
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    res.kind = 'neutral';
+    res.drainFactor = chapter === 12 ? 1.38 : 1.0;
+    return res;
+  }
   // Dew oasis pockets conserve moisture (-35% drain); warm draft / fridge-coil pockets dry slightly faster (+25%)
   const dewList = MICRO_DEW_ZONES[chapter];
-  for (let i = 0; i < dewList.length; i++) {
-    const zone = dewList[i];
-    const dx = x - zone[0];
-    const dz = z - zone[1];
-    if (dx * dx + dz * dz <= zone[2] * zone[2]) {
-      res.kind = 'dew_oasis';
-      res.drainFactor = 0.65;
-      return res;
+  if (dewList) {
+    for (let i = 0; i < dewList.length; i++) {
+      const zone = dewList[i];
+      const dx = x - zone[0];
+      const dz = z - zone[1];
+      if (dx * dx + dz * dz <= zone[2] * zone[2]) {
+        res.kind = 'dew_oasis';
+        res.drainFactor = 0.65;
+        return res;
+      }
     }
   }
   const warmList = MICRO_WARM_ZONES[chapter];
-  for (let i = 0; i < warmList.length; i++) {
-    const zone = warmList[i];
-    const dx = x - zone[0];
-    const dz = z - zone[1];
-    if (dx * dx + dz * dz <= zone[2] * zone[2]) {
-      res.kind = 'warm_draft';
-      res.drainFactor = 1.25;
-      return res;
+  if (warmList) {
+    for (let i = 0; i < warmList.length; i++) {
+      const zone = warmList[i];
+      const dx = x - zone[0];
+      const dz = z - zone[1];
+      if (dx * dx + dz * dz <= zone[2] * zone[2]) {
+        res.kind = 'warm_draft';
+        res.drainFactor = 1.25;
+        return res;
+      }
     }
   }
   res.kind = 'neutral';
@@ -1318,8 +1338,12 @@ export interface TikhonGaitPose {
   flourishWeight: number;
   bodyPitch: number;
   bodyRoll: number;
+  comHeave: number;
+  pelvisPitchLag: number;
+  headRoll: number;
   dorsalWave: [number, number, number, number];
   dorsalTwist: [number, number, number, number];
+  dorsalSway: [number, number, number, number];
   legFrames: LegKinematicsFrame[];
 }
 
@@ -1354,8 +1378,12 @@ export function createTikhonGaitPoseBuffer(): TikhonGaitPose {
     flourishWeight: 0,
     bodyPitch: 0,
     bodyRoll: 0,
+    comHeave: 0,
+    pelvisPitchLag: 0,
+    headRoll: 0,
     dorsalWave: [0, 0, 0, 0],
     dorsalTwist: [0, 0, 0, 0],
+    dorsalSway: [0, 0, 0, 0],
     legFrames,
   };
 }
@@ -1374,11 +1402,13 @@ export function computeTikhonGaitAndPose(
     isSwimming?: boolean;
     isJelly?: boolean;
     turnRate?: number;
+    nearFood?: boolean;
     nearInteractable?: boolean;
     actionGesture?: ActionGesture;
     actionProgress?: number;
     glideHolding?: boolean;
     comboStep?: number;
+    legsCount?: number;
   },
   out?: TikhonGaitPose
 ): TikhonGaitPose {
@@ -1394,6 +1424,11 @@ export function computeTikhonGaitAndPose(
   const actP = Math.max(0, Math.min(1, params.actionProgress ?? 0));
   const glideHolding = Boolean(params.glideHolding);
   const comboStep = Math.abs(Math.floor(params.comboStep ?? 0)) % 3;
+  const legsCount =
+    typeof params.legsCount === 'number' && Number.isFinite(params.legsCount)
+      ? Math.max(7, Math.min(8, Math.round(params.legsCount)))
+      : 8;
+  const hasInjuryLimp = legsCount < 8;
 
   if (params.isTun) {
     pose.walkWeight = 0;
@@ -1404,6 +1439,9 @@ export function computeTikhonGaitAndPose(
     pose.flourishWeight = 0;
     pose.bodyPitch = 0;
     pose.bodyRoll = 0;
+    pose.comHeave = 0;
+    pose.pelvisPitchLag = 0;
+    pose.headRoll = 0;
     pose.dorsalWave[0] = 0;
     pose.dorsalWave[1] = 0;
     pose.dorsalWave[2] = 0;
@@ -1412,6 +1450,10 @@ export function computeTikhonGaitAndPose(
     pose.dorsalTwist[1] = 0;
     pose.dorsalTwist[2] = 0;
     pose.dorsalTwist[3] = 0;
+    pose.dorsalSway[0] = 0;
+    pose.dorsalSway[1] = 0;
+    pose.dorsalSway[2] = 0;
+    pose.dorsalSway[3] = 0;
     for (let i = 0; i < 8; i++) {
       const f = pose.legFrames[i];
       f.hipSwing = 0;
@@ -1442,57 +1484,90 @@ export function computeTikhonGaitAndPose(
   const sprayWeight = gesture === 'spray' ? actEnv : 0;
   const flourishWeight = gesture === 'flourish' ? actEnv : 0;
 
-  // Turn bank + speed lean + jump/glide pitch + swimming buoyancy pitch + landing cushion dip
+  // Turn bank + speed lean + jump/glide pitch + swimming buoyancy pitch + landing cushion dip + limp compensation
   const { bankRoll } = computeTurnBankAndHeadLook(turnRate, safeSpeed, _gaitBankScratch);
   const airPitch =
     airFactor *
     (Math.max(-0.24, Math.min(0.26, safeVelY * 0.042)) * (1 - glideWeight * 0.55) - glideWeight * 0.09);
-  const runPitch = -0.055 * runWeight * (1 - airFactor) * (1 - swimWeight * 0.5);
+  const runPitch = -0.058 * runWeight * (1 - airFactor) * (1 - swimWeight * 0.5);
+  const stridePitchOsc =
+    Math.sin(safeDist * 8.8 - 0.55) * (0.014 + runWeight * 0.022) * walkWeight * (1 - airFactor) * (1 - swimWeight * 0.65);
   const swimPitch = swimWeight * (0.045 + Math.sin(safeTime * 4.4) * 0.045);
   const sprayPitch = sprayWeight * 0.16;
   const flourishPitch =
     flourishWeight *
     (comboStep === 2 ? -0.19 * Math.sin(actP * Math.PI) : Math.sin((actP - 0.32) * Math.PI) * -0.14);
-  const landPitch = 0.095 * landImpulse;
-  const bodyPitch = normZero(runPitch + airPitch + swimPitch + sprayPitch + flourishPitch + landPitch);
+  const landPitch = 0.105 * landImpulse;
+  const bodyPitch = normZero(runPitch + stridePitchOsc + airPitch + swimPitch + sprayPitch + flourishPitch + landPitch);
 
   const swimRoll = swimWeight * Math.sin(safeTime * 4.8) * 0.085;
   const flourishDir = comboStep === 1 ? -1 : 1;
   const flourishRoll = flourishWeight * Math.sin(actP * Math.PI * 2) * 0.22 * flourishDir;
-  const bodyRoll = normZero(
-    bankRoll +
-      swimRoll +
-      flourishRoll +
-      Math.sin(safeDist * 4.4) * 0.028 * walkWeight * (1 - airFactor)
+  const limpRoll = hasInjuryLimp ? (-0.032 - Math.max(0, Math.sin(safeDist * 4.4 + 0.9)) * 0.038 * walkWeight) : 0;
+  const strideRoll = Math.sin(safeDist * 4.4) * (0.028 + runWeight * 0.016) * walkWeight * (1 - airFactor);
+  const bodyRoll = normZero(bankRoll + swimRoll + flourishRoll + strideRoll + limpRoll);
+
+  // Asymmetric stance-vs-flight Center-of-Mass vertical heave + delayed pelvis pitch follow-through + horizon-stabilizing head roll
+  const breath = Math.sin(safeTime * 2.15);
+  const strideCycle2x = safeDist * 8.8;
+  const stanceCompression = (Math.sin(strideCycle2x) * 0.5 + Math.sin(strideCycle2x * 2 - 0.8) * 0.18 + 0.34);
+  const walkHeave =
+    stanceCompression * (0.032 + runWeight * 0.028) * walkWeight * (1 - airFactor) * (1 - swimWeight * 0.55);
+  const swimBob = swimWeight * (0.14 + Math.sin(safeTime * 4.6) * 0.055);
+  const glideLift = glideWeight * 0.08;
+  const comHeave = normZero(breath * 0.016 + walkHeave + swimBob + glideLift - landImpulse * 0.068);
+
+  const pelvisPitchLag = normZero(
+    -stridePitchOsc * 1.45 -
+      Math.sin(safeDist * 8.8 - 1.35) * (0.016 + runWeight * 0.02) * walkWeight * (1 - airFactor) -
+      landImpulse * 0.09 +
+      airFactor * (safeVelY >= 0 ? -0.045 : 0.055)
+  );
+  const headRoll = normZero(
+    -bankRoll * 0.58 - strideRoll * 0.48 + turnRate * 0.018 * (0.3 + walkWeight * 0.7)
   );
 
-  // Metachronal dorsal spine wave + lateral S-curve yaw twist across 4 tergite segments
+  // Metachronal dorsal spine wave + counter-phase torsion twist + lateral S-curve sway across 4 tergite segments
   const archDelta =
     airFactor * (safeVelY >= 0 ? -0.08 : 0.06 - glideWeight * 0.07) +
-    landImpulse * 0.11 -
+    landImpulse * 0.12 -
     sprayWeight * 0.08 +
     flourishWeight * 0.05;
   for (let segIdx = 0; segIdx < 4; segIdx++) {
-    const breath = Math.sin(safeTime * 2.1 - segIdx * 0.55) * 0.022;
+    const segPhaseLag = segIdx * 0.78;
+    const segBreath = Math.sin(safeTime * 2.15 - segIdx * 0.55) * (0.022 + (3 - segIdx) * 0.003);
     const strideWave =
-      Math.sin(safeDist * 4.4 - segIdx * 0.72) *
-      (0.048 + runWeight * 0.052) *
+      Math.sin(safeDist * 4.4 - segPhaseLag) *
+      (0.048 + runWeight * 0.054) *
       walkWeight *
       (1 - airFactor);
+    const swimWaveAmp = (0.095 + walkWeight * 0.055) * (0.65 + segIdx * 0.24);
     const swimWave =
-      swimWeight * Math.sin(safeTime * 6.2 - segIdx * 0.95) * (0.088 + walkWeight * 0.05);
-    const segArch = archDelta * (segIdx - 1.3) * 0.58;
-    pose.dorsalWave[segIdx] = normZero(breath + strideWave + swimWave + segArch);
+      swimWeight * Math.sin(safeTime * 6.4 - segIdx * 1.05) * swimWaveAmp;
+    const segArch = archDelta * (segIdx - 1.3) * 0.58 + pelvisPitchLag * (segIdx - 1.5) * 0.35;
+    pose.dorsalWave[segIdx] = normZero(segBreath + strideWave + swimWave + segArch);
 
+    // Counter-phase shoulder vs pelvis yaw torsion + turning spine bend
+    const girdleCounter = segIdx < 2 ? 1.0 : -0.88;
     const strideTwist =
       Math.sin(safeDist * 4.4 - segIdx * 0.82) *
-      (0.046 + runWeight * 0.038) *
+      (0.048 + runWeight * 0.042) *
       walkWeight *
-      (1 - airFactor);
-    const turnTwist = Math.max(-0.15, Math.min(0.15, turnRate * 0.026 * (1.5 - segIdx)));
-    const swimTwist = swimWeight * Math.sin(safeTime * 5.8 - segIdx * 0.92) * 0.11;
+      (1 - airFactor) *
+      girdleCounter;
+    const turnTwist = Math.max(-0.17, Math.min(0.17, turnRate * 0.028 * (1.5 - segIdx)));
+    const swimTwist = swimWeight * Math.sin(safeTime * 6.0 - segIdx * 1.02) * (0.125 + segIdx * 0.025);
     const flourishTwist = flourishWeight * Math.sin(actP * Math.PI * 2 - segIdx * 0.5) * 0.16 * flourishDir;
     pose.dorsalTwist[segIdx] = normZero(strideTwist + turnTwist + swimTwist + flourishTwist);
+
+    const lateralStride =
+      Math.cos(safeDist * 4.4 - segIdx * 0.85) *
+      (0.011 + runWeight * 0.01) *
+      walkWeight *
+      (1 - airFactor);
+    const lateralTurnBend = Math.max(-0.028, Math.min(0.028, -turnRate * 0.0055 * (segIdx - 1.2)));
+    const lateralSwim = swimWeight * Math.cos(safeTime * 6.0 - segIdx * 1.02) * (0.018 + segIdx * 0.005);
+    pose.dorsalSway[segIdx] = normZero(lateralStride + lateralTurnBend + lateralSwim);
   }
 
   for (let i = 0; i < 8; i++) {
@@ -1500,70 +1575,98 @@ export function computeTikhonGaitAndPose(
     const isLeft = i % 2 === 0;
     const sideSign = isLeft ? 1 : -1;
     const phase = safeDist * 4.4 + LEG_PAIR_OFFSETS[pairIdx] + (isLeft ? 0 : Math.PI);
-    const swing = Math.sin(phase);
-    const lift = Math.max(0, Math.cos(phase));
+    // Asymmetric stance-push vs rapid swing recovery curve
+    const rawSwing = Math.sin(phase);
+    const swing = rawSwing - 0.22 * Math.sin(phase * 2) * walkWeight;
+    const cosPhase = Math.cos(phase);
+    const lift = Math.max(0, cosPhase + 0.18 * Math.sin(phase * 2) * walkWeight);
+    const stanceContact = Math.max(0, -cosPhase);
 
-    const amp = (0.34 + runWeight * 0.16) * walkWeight;
+    const limpCompMul = hasInjuryLimp && (i === 0 || i === 4 || i === 3) ? 1.18 : 1.0;
+    const amp = (0.34 + runWeight * 0.17) * walkWeight * limpCompMul;
     let hipSwing = swing * amp;
-    let femurLift = lift * (0.28 + runWeight * 0.14) * walkWeight - landImpulse * 0.18;
-    let kneeBend = 0.24 + lift * (0.42 + runWeight * 0.22) * walkWeight + landImpulse * 0.34;
-    let anklePitch = -0.14 - lift * 0.24 * walkWeight + Math.max(0, -swing) * 0.18 * walkWeight;
-    let wristRoll = Math.cos(phase) * (0.14 + runWeight * 0.12) * walkWeight * sideSign;
-    let clawSpread = 0.06 + lift * 0.26 * walkWeight - landImpulse * 0.1;
-    let clawGrip = (1 - lift) * Math.max(0, -swing) * 0.34 * walkWeight + landImpulse * 0.24;
-    let clawCurlDistal = 0.14 + clawGrip * 0.85 - lift * 0.16 * walkWeight + landImpulse * 0.26;
-    let fingerWave = Math.sin(safeTime * 2.6 + pairIdx * 0.9 + (isLeft ? 0 : 1.4)) * (0.08 + walkWeight * 0.12);
+    let femurLift = lift * (0.29 + runWeight * 0.15) * walkWeight * limpCompMul - stanceContact * 0.055 * walkWeight - landImpulse * 0.22;
+    let kneeBend =
+      0.24 +
+      lift * (0.44 + runWeight * 0.22) * walkWeight +
+      stanceContact * Math.max(0, -rawSwing) * 0.14 * walkWeight +
+      landImpulse * 0.36;
+    // Plantarflexion push at end of stance + clean dorsiflexion on lift
+    let anklePitch =
+      -0.14 -
+      lift * 0.27 * walkWeight +
+      stanceContact * Math.max(0, -rawSwing) * 0.24 * walkWeight;
+    let wristRoll = cosPhase * (0.15 + runWeight * 0.13) * walkWeight * sideSign;
+    // Pre-contact claw splay right before footfall, firm clamp during stance push
+    const preContactSpread = Math.max(0, Math.sin(phase + 0.65)) * lift;
+    let clawSpread = 0.06 + (lift * 0.22 + preContactSpread * 0.14) * walkWeight - stanceContact * 0.06 * walkWeight - landImpulse * 0.1;
+    let clawGrip = stanceContact * (0.28 + runWeight * 0.12) * walkWeight + landImpulse * 0.26;
+    let clawCurlDistal = 0.14 + clawGrip * 0.9 - lift * 0.18 * walkWeight + landImpulse * 0.28;
+    let fingerWave = Math.sin(safeTime * 2.6 + pairIdx * 0.9 + (isLeft ? 0 : 1.4)) * (0.08 + walkWeight * 0.14);
 
-    // Rhythmic breaststroke & metachronal aquatic paddle
+    // Rhythmic breaststroke power-vs-recovery & hydrofoil forelimb streamline
     if (swimWeight > 0.05) {
       const swimFreq = 5.4 + walkWeight * 3.8;
-      const sPhase = safeTime * swimFreq - pairIdx * 0.85 + (isLeft ? 0 : 0.35);
-      const stroke = Math.sin(sPhase);
+      const sPhase = safeTime * swimFreq - pairIdx * 0.92 + (isLeft ? 0 : 0.35);
+      const rawStroke = Math.sin(sPhase);
+      const stroke = rawStroke - 0.26 * Math.sin(sPhase * 2);
       const feather = Math.cos(sPhase);
-      const swHip = stroke * (0.42 + walkWeight * 0.18);
-      const swLift = 0.26 + Math.max(0, feather) * 0.34;
-      const swKnee = 0.16 + Math.max(0, -feather) * 0.36;
-      const swSpread = 0.28 + Math.max(0, stroke) * 0.22;
-      const swWrist = feather * 0.32 * sideSign;
+      const powerDrive = Math.max(0, -rawStroke);
+      const recoveryTuck = Math.max(0, rawStroke);
+      const streamTuck = pairIdx >= 2 ? 0.14 : 0.04;
+      const swHip = stroke * (0.46 + walkWeight * 0.2) - streamTuck;
+      const swLift = 0.22 + Math.max(0, feather) * 0.38 - recoveryTuck * 0.18;
+      const swKnee = 0.14 + recoveryTuck * 0.42 - powerDrive * 0.08;
+      const swSpread = 0.18 + powerDrive * 0.34 - recoveryTuck * 0.14;
+      const swWrist = feather * 0.38 * sideSign;
       hipSwing = hipSwing * (1 - swimWeight) + swHip * swimWeight;
       femurLift = femurLift * (1 - swimWeight) + swLift * swimWeight;
       kneeBend = kneeBend * (1 - swimWeight) + swKnee * swimWeight;
-      anklePitch = anklePitch * (1 - swimWeight) + -0.32 * swimWeight;
+      anklePitch = anklePitch * (1 - swimWeight) + (-0.34 + recoveryTuck * 0.16) * swimWeight;
       wristRoll = wristRoll * (1 - swimWeight) + swWrist * swimWeight;
       clawSpread = clawSpread * (1 - swimWeight) + swSpread * swimWeight;
-      clawCurlDistal = clawCurlDistal * (1 - swimWeight) + (0.08 + Math.max(0, -stroke) * 0.28) * swimWeight;
-      fingerWave = feather * 0.38 * swimWeight;
+      clawCurlDistal = clawCurlDistal * (1 - swimWeight) + (0.06 + recoveryTuck * 0.34) * swimWeight;
+      fingerWave = feather * 0.44 * swimWeight;
     }
 
-    // Airborne paddling + aerodynamic spread glide near jump apex / wind uplift
+    // Airborne paddling + cambered aerodynamic spread glide & bank aileron trim
     if (!isGrounded) {
       const paddle = Math.sin(safeTime * 9.5 + i * 0.9);
-      const wingSpread = glideWeight * (pairIdx <= 1 ? 0.58 : -0.38);
-      hipSwing = (paddle * 0.24 + (pairIdx - 1.5) * 0.06) * (1 - glideWeight * 0.72) + wingSpread;
-      femurLift = 0.22 + paddle * 0.16 * (1 - glideWeight * 0.55) + glideWeight * (pairIdx <= 1 ? 0.48 : -0.12);
-      kneeBend = (0.48 - Math.max(-0.2, Math.min(0.25, safeVelY * 0.03))) * (1 - glideWeight * 0.52);
-      anklePitch = -0.25 - glideWeight * 0.18;
-      wristRoll = (Math.cos(safeTime * 9.5 + i * 0.9) * 0.22 * (1 - glideWeight * 0.5) + glideWeight * 0.28) * sideSign;
-      clawSpread = 0.22 + Math.max(0, paddle) * 0.15 + glideWeight * 0.32;
+      const bankTrim = Math.max(-0.22, Math.min(0.22, turnRate * 0.045)) * sideSign;
+      const landingFlare = glideWeight * Math.max(0, (-safeVelY - 0.8) * 0.09);
+      const wingSpread = glideWeight * (pairIdx <= 1 ? 0.62 : -0.44) - landingFlare * (pairIdx === 0 ? -0.22 : 0.12);
+      hipSwing = (paddle * 0.24 + (pairIdx - 1.5) * 0.06) * (1 - glideWeight * 0.74) + wingSpread;
+      femurLift = 0.22 + paddle * 0.16 * (1 - glideWeight * 0.58) + glideWeight * (pairIdx <= 1 ? 0.52 + bankTrim : -0.1 + bankTrim * 0.5);
+      kneeBend = (0.48 - Math.max(-0.2, Math.min(0.25, safeVelY * 0.03))) * (1 - glideWeight * 0.54) + landingFlare * 0.18;
+      anklePitch = -0.25 - glideWeight * 0.22;
+      wristRoll = (Math.cos(safeTime * 9.5 + i * 0.9) * 0.22 * (1 - glideWeight * 0.52) + glideWeight * (0.32 + bankTrim * 0.8)) * sideSign;
+      clawSpread = 0.22 + Math.max(0, paddle) * 0.15 + glideWeight * 0.36;
       clawGrip = 0.12 * (1 - glideWeight);
       clawCurlDistal = 0.05 * (1 - glideWeight);
       fingerWave = Math.sin(safeTime * 5.5 + i) * 0.22;
     }
 
-    // Idle front-pair moss-probing & finger manipulation near points of interest
+    // Front-pair moss/dew reaching, probing & finger manipulation near food or points of interest
     let foreProbe = 0;
-    if (pairIdx === 0 && walkWeight < 0.25 && isGrounded && gesture === 'none') {
-      const probeAmp = params.nearInteractable ? 0.28 : 0.12;
-      foreProbe =
-        Math.sin(safeTime * (params.nearInteractable ? 3.8 : 1.7) + (isLeft ? 0 : 1.1)) * probeAmp;
-      femurLift += Math.max(0, foreProbe) * 0.55;
+    const isApproachingTarget = walkWeight < (params.nearFood ? 0.55 : 0.25);
+    if (pairIdx === 0 && isApproachingTarget && isGrounded && gesture === 'none') {
+      const curiosityScale = 1 - Math.max(0, (walkWeight - 0.15) / 0.45);
+      const probeAmp = (params.nearFood ? 0.34 : params.nearInteractable ? 0.28 : 0.12) * Math.max(0.25, curiosityScale);
+      const probeFreq = params.nearFood ? 4.4 : params.nearInteractable ? 3.8 : 1.7;
+      foreProbe = Math.sin(safeTime * probeFreq + (isLeft ? 0 : 1.1)) * probeAmp;
+      hipSwing += Math.max(0, foreProbe) * (params.nearFood ? 0.42 : 0.18);
+      femurLift += Math.max(0, foreProbe) * 0.58;
       kneeBend += Math.max(0, -foreProbe) * 0.35;
       wristRoll += foreProbe * 0.72 * sideSign;
-      clawSpread += Math.max(0, foreProbe) * 0.45;
-      fingerWave = Math.sin(safeTime * (params.nearInteractable ? 5.6 : 2.8) + (isLeft ? 0 : 0.9)) * (params.nearInteractable ? 0.44 : 0.24);
+      clawSpread += Math.max(0, foreProbe) * 0.48;
+      clawCurlDistal += (params.nearFood ? Math.max(0, -foreProbe) * 0.42 : 0);
+      fingerWave =
+        Math.sin(safeTime * (params.nearFood ? 6.4 : params.nearInteractable ? 5.6 : 2.8) + (isLeft ? 0 : 0.9)) *
+        (params.nearFood ? 0.48 : params.nearInteractable ? 0.44 : 0.24) *
+        Math.max(0.25, curiosityScale);
     }
 
-    // Aimed Dew-Sonar Spray ("стрельба"): raise forelimbs forward framing snout, brace hind legs firmly
+    // Aimed Dew-Sonar Spray: raise forelimbs forward framing snout, brace hind legs firmly
     if (sprayWeight > 0.01) {
       if (pairIdx === 0) {
         hipSwing = hipSwing * (1 - sprayWeight) + 0.62 * sprayWeight;
@@ -1580,7 +1683,7 @@ export function computeTikhonGaitAndPose(
       }
     }
 
-    // Precision Foreclaw & Stylet Fencing Combo ("фехтование"): alternating left slash, right parry-rip, dual lunge
+    // Precision Foreclaw & Stylet Fencing Combo: alternating left slash, right parry-rip, dual lunge
     if (flourishWeight > 0.01) {
       const slashArc = Math.sin((actP - 0.18) * Math.PI * 1.48);
       if (pairIdx === 0) {
@@ -1633,6 +1736,9 @@ export function computeTikhonGaitAndPose(
   pose.flourishWeight = flourishWeight;
   pose.bodyPitch = bodyPitch;
   pose.bodyRoll = bodyRoll;
+  pose.comHeave = comHeave;
+  pose.pelvisPitchLag = pelvisPitchLag;
+  pose.headRoll = headRoll;
   return pose;
 }
 
@@ -1716,18 +1822,36 @@ export function computeTikhonFaceExpression(
   const actP = Math.max(0, Math.min(1, params.actionProgress ?? 0));
   const actEnv = gesture !== 'none' ? Math.sin(actP * Math.PI) : 0;
 
-  // Smooth blink cadence (slightly faster & squintier when low moisture, windy, swimming, or squinting underwater/aiming)
-  const blinkCycle = ((t * (stressed ? 0.55 : 0.34)) % 1 + 1) % 1;
-  const rawBlink =
-    blinkCycle > 0.94 ? Math.max(0.14, 1 - Math.sin(((blinkCycle - 0.94) / 0.06) * Math.PI)) : 1;
+  // Asymmetric biological blink (fast snap shut 32%, relaxed open 68%) + subtle calm double-blink
+  const blinkRate = stressed ? 0.55 : 0.34;
+  const blinkPhaseFull = t * blinkRate;
+  const blinkCycle = ((blinkPhaseFull % 1) + 1) % 1;
+  const blinkIdx = Math.floor(blinkPhaseFull);
+  let rawBlink = 1;
+  if (blinkCycle > 0.92) {
+    const bp = (blinkCycle - 0.92) / 0.08;
+    const wave = bp < 0.32 ? Math.sin((bp / 0.32) * (Math.PI * 0.5)) : Math.cos(((bp - 0.32) / 0.68) * (Math.PI * 0.5));
+    rawBlink = Math.max(0.14, 1 - wave);
+  } else if (!stressed && blinkIdx % 5 === 3 && blinkCycle > 0.05 && blinkCycle < 0.12) {
+    const bp2 = (blinkCycle - 0.05) / 0.07;
+    const wave2 = bp2 < 0.35 ? Math.sin((bp2 / 0.35) * (Math.PI * 0.5)) : Math.cos(((bp2 - 0.35) / 0.65) * (Math.PI * 0.5));
+    rawBlink = Math.max(0.24, 1 - wave2 * 0.85);
+  }
   const actionSquint = gesture === 'spray' ? 1 - actEnv * 0.24 : 1;
   const swimSquint = params.isSwimming ? 0.86 : 1;
   const blinkScale = Math.min(stressed ? Math.min(rawBlink, 0.74) : rawBlink, actionSquint, swimSquint);
 
-  // Natural micro-saccades + gaze bias toward turn direction and curiosity targets
-  const saccadeStep = Math.floor(t * 1.4);
-  const microSaccadeYaw = Math.sin(saccadeStep * 12.9898) * 0.11;
-  const microSaccadePitch = Math.cos(saccadeStep * 7.233) * 0.07;
+  // Smooth ballistic micro-saccades (eased across initial 14% of step) + turn/curiosity gaze bias
+  const saccadeRaw = t * 1.4;
+  const saccadeStep = Math.floor(saccadeRaw);
+  const saccadeFrac = saccadeRaw - saccadeStep;
+  const saccadeBlend = saccadeFrac < 0.14 ? 1 - Math.pow(1 - saccadeFrac / 0.14, 3) : 1;
+  const prevSaccadeYaw = Math.sin((saccadeStep - 1) * 12.9898) * 0.11;
+  const nextSaccadeYaw = Math.sin(saccadeStep * 12.9898) * 0.11;
+  const prevSaccadePitch = Math.cos((saccadeStep - 1) * 7.233) * 0.07;
+  const nextSaccadePitch = Math.cos(saccadeStep * 7.233) * 0.07;
+  const microSaccadeYaw = prevSaccadeYaw + (nextSaccadeYaw - prevSaccadeYaw) * saccadeBlend;
+  const microSaccadePitch = prevSaccadePitch + (nextSaccadePitch - prevSaccadePitch) * saccadeBlend;
   const turnGaze = turn * 0.045;
   const curiosityPitch = nearInteractable || isSpeaking ? 0.08 : stressed ? -0.07 : 0;
   const eyeYawBase = Math.max(-0.28, Math.min(0.28, turnGaze + microSaccadeYaw * 0.65 * (1 - actEnv * 0.85)));
@@ -2085,6 +2209,7 @@ export function evaluateThreeDropLayout(
     const dx = drops[i].x - bundle.x;
     const dz = drops[i].z - bundle.z;
     const r = Math.sqrt(dx * dx + dz * dz);
+    if (!Number.isFinite(r)) return { feedback: 'susya_fb_tooFar', anglesOk: false };
     if (r < minR) minR = r;
     if (r > maxR) maxR = r;
   }
@@ -2380,27 +2505,48 @@ export const AMBIENT_WHISPERS: AmbientWhisper[] = [
   },
 ];
 
-/** Deterministic whisper selector filtered by chapter & progression flags. */
+const DEN_VISITOR_POOL: readonly NpcKind[] = ['bubble', 'umo', 'dunya', 'gosha', 'semyon', 'sushen'];
+
+/** Deterministic whisper selector filtered by chapter & progression flags (zero-GC two-pass). */
 export function selectAmbientWhisper(
   state: GameSaveState,
   npc: NpcKind,
   dayCount: number
 ): AmbientWhisper | null {
   const relicsHalf = state.collectedRelicIds.length >= 3;
-  const flagOk = (w: AmbientWhisper): boolean => {
-    if (!w.flag) return true;
-    if (w.flag === 'ngPlusUnlocked') return state.ngPlusUnlocked;
-    if (w.flag === 'relicsHalf') return relicsHalf;
-    return state.puzzles.ch5SusyaRehydrated === true;
-  };
-  const pool = AMBIENT_WHISPERS.filter(
-    (w) => w.npc === npc && (w.minChapter ?? 1) <= state.chapter && flagOk(w)
+  let matchCount = 0;
+  for (let i = 0; i < AMBIENT_WHISPERS.length; i++) {
+    const w = AMBIENT_WHISPERS[i];
+    if (w.npc !== npc || (w.minChapter ?? 1) > state.chapter) continue;
+    if (
+      w.flag === 'ngPlusUnlocked' && !state.ngPlusUnlocked ||
+      w.flag === 'relicsHalf' && !relicsHalf ||
+      w.flag === 'susyaDone' && state.puzzles.ch5SusyaRehydrated !== true
+    ) {
+      continue;
+    }
+    matchCount++;
+  }
+  if (matchCount === 0) return null;
+  const safeDay = Number.isFinite(dayCount) ? dayCount : 1;
+  const targetIdx = Math.floor(
+    Math.abs(Math.sin(safeDay * 91.7 + npc.length) * 43758.5453) % matchCount
   );
-  if (pool.length === 0) return null;
-  const idx = Math.floor(
-    Math.abs(Math.sin(dayCount * 91.7 + npc.length) * 43758.5453) % pool.length
-  );
-  return pool[idx];
+  let seen = 0;
+  for (let i = 0; i < AMBIENT_WHISPERS.length; i++) {
+    const w = AMBIENT_WHISPERS[i];
+    if (w.npc !== npc || (w.minChapter ?? 1) > state.chapter) continue;
+    if (
+      w.flag === 'ngPlusUnlocked' && !state.ngPlusUnlocked ||
+      w.flag === 'relicsHalf' && !relicsHalf ||
+      w.flag === 'susyaDone' && state.puzzles.ch5SusyaRehydrated !== true
+    ) {
+      continue;
+    }
+    if (seen === targetIdx) return w;
+    seen++;
+  }
+  return null;
 }
 
 export interface QuietHourResult {
@@ -2417,13 +2563,16 @@ export function updateQuietHour(
   opts: { isTun: boolean; movedDistance: number; totalSecondsStill: number },
   out?: QuietHourResult
 ): QuietHourResult {
-  let still = opts.totalSecondsStill;
-  if (opts.isTun && opts.movedDistance < 0.05) {
-    still += dtSeconds;
+  const safeStill = Number.isFinite(opts.totalSecondsStill) ? Math.max(0, opts.totalSecondsStill) : 0;
+  const safeDt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  const safeMoved = Number.isFinite(opts.movedDistance) ? Math.max(0, opts.movedDistance) : Infinity;
+  let still = safeStill;
+  if (opts.isTun && safeMoved < 0.05) {
+    still += safeDt;
   } else {
     still = 0;
   }
-  const progress = Math.min(1, still / QUIET_HOUR_SECONDS);
+  const progress = Math.max(0, Math.min(1, still / QUIET_HOUR_SECONDS));
   const alreadyToday = (state.puzzles.quietHourLastDay ?? -1) === state.dayCount;
   const res = out ?? { progress: 0, completed: false, nextState: state };
   res.progress = progress;
@@ -2451,10 +2600,11 @@ export function updateQuietHour(
   return res;
 }
 
-export function scheduleDenVisitor(dayCount: number, npcUnlocked: NpcKind[]): NpcKind {
-  const safePool: NpcKind[] = npcUnlocked.length > 0 ? npcUnlocked : ['bubble'];
+export function scheduleDenVisitor(dayCount: number, npcUnlocked: readonly NpcKind[]): NpcKind {
+  const safePool: readonly NpcKind[] = npcUnlocked.length > 0 ? npcUnlocked : ['bubble'];
+  const safeDay = Number.isFinite(dayCount) ? dayCount : 1;
   const idx = Math.floor(
-    Math.abs(Math.sin(dayCount * 26.54) * 43758.5453) % safePool.length
+    Math.abs(Math.sin(safeDay * 26.54) * 43758.5453) % safePool.length
   );
   return safePool[idx];
 }
@@ -2482,7 +2632,8 @@ export interface MorningDewResult {
 }
 
 export function collectMorningDew(state: GameSaveState, dayCount: number): MorningDewResult {
-  if (state.denLastVisitDay === dayCount) {
+  const safeDay = Number.isFinite(dayCount) ? Math.floor(dayCount) : state.dayCount;
+  if (state.denLastVisitDay === safeDay) {
     return { dew: 0, dust: 0, visitor: null, nextState: state };
   }
   const activeBiome = state.denBiome ?? state.chapter;
@@ -2490,8 +2641,7 @@ export function collectMorningDew(state: GameSaveState, dayCount: number): Morni
   const levelTier = level === 'moss_manor' ? 3 : level === 'warm_crevice' ? 2 : 1;
   const dew = 12 + levelTier * 3;
   const dust = 1 + (levelTier - 1);
-  const npcUnlocked: NpcKind[] = ['bubble', 'umo', 'dunya', 'gosha', 'semyon', 'sushen'];
-  const visitor = scheduleDenVisitor(dayCount, npcUnlocked);
+  const visitor = scheduleDenVisitor(safeDay, DEN_VISITOR_POOL);
   return {
     dew,
     dust,
@@ -2501,8 +2651,8 @@ export function collectMorningDew(state: GameSaveState, dayCount: number): Morni
       denBiome: activeBiome,
       moisture: Math.min(100, state.moisture + dew),
       dustCount: state.dustCount + dust,
-      denStreak: state.denLastVisitDay === dayCount - 1 ? state.denStreak + 1 : 1,
-      denLastVisitDay: dayCount,
+      denStreak: state.denLastVisitDay === safeDay - 1 ? state.denStreak + 1 : 1,
+      denLastVisitDay: safeDay,
     },
   };
 }
@@ -3065,6 +3215,201 @@ export function computeEdgeArrow(
   res.y = y;
   res.angleRad = Math.abs(angleRad) < 1e-7 ? 0 : angleRad;
   return res;
+}
+
+export interface GuideStepAdvice {
+  whatToDo: string;
+  whereToGo: string;
+}
+
+const GUIDE_ADVICE_BY_STEP: Record<string, { ru: GuideStepAdvice; en: GuideStepAdvice }> = {
+  ch1_bubble: {
+    ru: { whatToDo: 'Подойди к коловратке Пузырю и нажми E / тап', whereToGo: 'К бирюзовому кругу рядом с мшистым руслом' },
+    en: { whatToDo: 'Approach Bubble the Rotifer and press E / tap', whereToGo: 'Toward the teal glow beside the dry stream' },
+  },
+  ch1_channels: {
+    ru: { whatToDo: 'Прокопай 3 сухих канавки во мху (E у трещин)', whereToGo: 'Вдоль пересохшего ручья по следам росы' },
+    en: { whatToDo: 'Dig 3 dew channels along dry moss cracks (E)', whereToGo: 'Follow the pale cracks along the stream bed' },
+  },
+  ch1_recipe: {
+    ru: { whatToDo: 'Осмотри свиток-записку стариков (E)', whereToGo: 'На каменистом уступе у края мха' },
+    en: { whatToDo: 'Inspect the elders’ Greenhouse scroll (E)', whereToGo: 'On the stone ledge near the moss rim' },
+  },
+  ch2_fibers: {
+    ru: { whatToDo: 'Протяни 3 капиллярных мостика через бурный жёлоб (E)', whereToGo: 'К опорам по краям металлического потока' },
+    en: { whatToDo: 'Weave 3 capillary bridges across the gutter rapids (E)', whereToGo: 'Toward the anchor posts along the metal stream' },
+  },
+  ch2_lucy: {
+    ru: { whatToDo: 'Проводи каплю Люсю в прохладную тень листа (E)', whereToGo: 'К светящейся капле у берега и далее под лист' },
+    en: { whatToDo: 'Guide Droplet Lucy safely into leaf shade (E)', whereToGo: 'To the glowing droplet near the bank, then under the leaf' },
+  },
+  ch3_deliveries: {
+    ru: { whatToDo: 'Разнеси 3 посылки со спорами между кварталами (E)', whereToGo: 'К неоновым меткам доставки за спичечными мостками' },
+    en: { whatToDo: 'Deliver 3 spore parcels across the puddle districts (E)', whereToGo: 'Cross the matchstick bridges to glowing beacons' },
+  },
+  ch3_daphnia: {
+    ru: { whatToDo: 'Успокой суетливых дафний (E рядом с ними)', whereToGo: 'У берега неоновой лужи перед полуденным жаром' },
+    en: { whatToDo: 'Calm frantic daphnia before midday heat (E nearby)', whereToGo: 'Along the glowing neon puddle shoreline' },
+  },
+  ch4_fleas: {
+    ru: { whatToDo: 'Поговори с коллективом блох и подпиши мирный договор (E)', whereToGo: 'На поляне густого меха у золотого жетона' },
+    en: { whatToDo: 'Speak with the Flea Collective and sign the peace treaty (E)', whereToGo: 'At the dense fur clearing near the collar tag' },
+  },
+  ch4_scent: {
+    ru: { whatToDo: 'Поставь 3 пахучие метки ориентира в шерсти (E)', whereToGo: 'На узловых тропах между ошейником и холкой' },
+    en: { whatToDo: 'Place 3 scent beacons through the warm fur trails (E)', whereToGo: 'Along the fur paths between collar and flank' },
+  },
+  ch4_bath: {
+    ru: { whatToDo: 'Поговори с Гошей у края таза и выбери способ переправы', whereToGo: 'К мыльной пене и краю ванны, прячься в Бочку (T) при тревоге' },
+    en: { whatToDo: 'Talk to Gosha at the bath edge and pick your crossing', whereToGo: 'Toward the soap suds rim; curl into Tun (T) during gusts' },
+  },
+  ch5_trap: {
+    ru: { whatToDo: 'Построй ловушку-конденсатор под холодильником (E)', whereToGo: 'У медной трубки в тёплой сухой зоне' },
+    en: { whatToDo: 'Assemble the condenser drip trap under the fridge (E)', whereToGo: 'Near the copper pipe in the dry warm zone' },
+  },
+  ch5_patience: {
+    ru: { whatToDo: 'Подойди к Семёну и постой неподвижно 6 секунд', whereToGo: 'К философу в очках у края пыльной полосы' },
+    en: { whatToDo: 'Stand beside Semyon without moving for 6 seconds', whereToGo: 'Toward the scholarly mite near the dusty ledge' },
+  },
+  ch5_gosha: {
+    ru: { whatToDo: 'Расскажи Гоше Второму 2 дорожные истории в диалоге (E)', whereToGo: 'К таракану Гоше в центре подхолодильной пустыни' },
+    en: { whatToDo: 'Tell Gosha II two travel stories in dialogue (E)', whereToGo: 'Toward Gosha in the under-fridge expanse' },
+  },
+  ch6_pipe: {
+    ru: { whatToDo: 'Поднимись на влажную трубку увлажнителя (E / прыжок)', whereToGo: 'К зелёной трубке с конденсатом в центре оранжереи' },
+    en: { whatToDo: 'Climb onto the misting humidifier tube (E / jump)', whereToGo: 'Toward the condensing green pipe in mid-greenhouse' },
+  },
+  ch6_ladder: {
+    ru: { whatToDo: 'Сплети капиллярную лестницу к засору (E)', whereToGo: 'К опоре рядом с верхней точкой трубки' },
+    en: { whatToDo: 'Weave the capillary twig ladder up to the clog (E)', whereToGo: 'At the anchor brace beside the upper pipe' },
+  },
+  ch6_clog: {
+    ru: { whatToDo: 'Расчисти кварцевый засор в форсунке (E)', whereToGo: 'Наверху у кристалла перед главным раструбом' },
+    en: { whatToDo: 'Clear the quartz clog blocking the mist nozzle (E)', whereToGo: 'At the upper crystal beside the pipe mouth' },
+  },
+  ch6_elder: {
+    ru: { whatToDo: 'Разбуди Старейшину Тихона во мху (E)', whereToGo: 'К древней тихоходке с посохом у тёплой тени' },
+    en: { whatToDo: 'Awaken Elder Tikhon in the lush moss (E)', whereToGo: 'Toward the elder with the glowing staff' },
+  },
+  ch7_bubble: {
+    ru: { whatToDo: 'Поговори с Пузырём у светящегося фонаря (E)', whereToGo: 'К входу корневого тоннеля под землёй' },
+    en: { whatToDo: 'Speak with Bubble beside the glowing lantern (E)', whereToGo: 'At the entrance of the deep root tunnel' },
+  },
+  ch7_streams: {
+    ru: { whatToDo: 'Направь 3 подземных корневых ручейка (E)', whereToGo: 'Вдоль влажных корней в глубине пещеры' },
+    en: { whatToDo: 'Guide 3 underground root streams (E)', whereToGo: 'Along the damp root channels deeper in the cavern' },
+  },
+  ch7_soil: {
+    ru: { whatToDo: 'Найди старинную запись почвы (E)', whereToGo: 'У светящейся таблички на корнях' },
+    en: { whatToDo: 'Read the ancient soil record note (E)', whereToGo: 'By the glowing moss tablet among the roots' },
+  },
+  ch8_spores: {
+    ru: { whatToDo: 'Зажги 3 узла мицелия для связи сети (E)', whereToGo: 'К крупным светящимся споровым грибам' },
+    en: { whatToDo: 'Ignite 3 mycelium relay nodes (E)', whereToGo: 'Toward the luminous spore clusters in the cavern' },
+  },
+  ch8_worm: {
+    ru: { whatToDo: 'Открой песчано-торфяной мост через разлом (E)', whereToGo: 'К гигантскому сегментированному червю-мосту' },
+    en: { whatToDo: 'Open the living worm bridge across the chasm (E)', whereToGo: 'Toward the giant segmented worm crossing' },
+  },
+  ch9_vanes: {
+    ru: { whatToDo: 'Настрой 3 латунных флюгера по восходящим потокам (E)', whereToGo: 'Используй подушки росы и восходящие потоки ветра' },
+    en: { whatToDo: 'Align 3 brass wind vanes along roof gusts (E)', whereToGo: 'Ride dew bounce pads and warm updrafts across the roof' },
+  },
+  ch9_map: {
+    ru: { whatToDo: 'Получи карту стеклянной крыши у Семёна / разведчика (E)', whereToGo: 'У гнезда ласточки под стропилами' },
+    en: { whatToDo: 'Collect the conservatory roof map (E)', whereToGo: 'By the woven swallow nest beneath the rafters' },
+  },
+  ch10_prisms: {
+    ru: { whatToDo: 'Настрой 3 звёздные призмы под куполом (E)', whereToGo: 'К переливающимся кристаллам вдоль арочного купола' },
+    en: { whatToDo: 'Tune 3 starlight dew prisms beneath the dome (E)', whereToGo: 'Follow glowing updrafts toward prismatic crystals' },
+  },
+  ch10_bridge: {
+    ru: { whatToDo: 'Активируй звёздный мост Умо (E)', whereToGo: 'К началу арочного моста со светящимися рунами' },
+    en: { whatToDo: 'Activate Umo’s arched starlight bridge (E)', whereToGo: 'At the rune-lit bridgehead near center dome' },
+  },
+  ch10_scout: {
+    ru: { whatToDo: 'Встреть звёздного разведчика Трёх Солнц (E)', whereToGo: 'К синему силуэту под бронзовыми рёбрами купола' },
+    en: { whatToDo: 'Meet the Trisolaran Star-Scout (E)', whereToGo: 'Toward the azure figure under the bronze dome ribs' },
+  },
+  ch11_dams: {
+    ru: { whatToDo: 'Сложи 3 запруды из осенних листьев (E)', whereToGo: 'Вдоль извилистого канала; прячься в Бочку (T) при шквале' },
+    en: { whatToDo: 'Anchor 3 autumn leaf dams (E)', whereToGo: 'Along the winding canal; curl into Tun (T) when gales warn' },
+  },
+  ch11_pollen: {
+    ru: { whatToDo: 'Собери образец золотой пыльцы (E)', whereToGo: 'На сухом кленовом листе у излучины' },
+    en: { whatToDo: 'Gather the golden pollen cache (E)', whereToGo: 'On the curled leaf by the canal bend' },
+  },
+  ch12_lenses: {
+    ru: { whatToDo: 'Растопи 3 ледяные линзы тёплой энергией (E у линз)', whereToGo: 'Грейся на мшистых оазисах росы или в Гидро-желе (J)' },
+    en: { whatToDo: 'Melt 3 frost ice lenses (E near lenses)', whereToGo: 'Stay warm at dew oases or toggle Hydro-Jelly (J)' },
+  },
+  ch12_elder: {
+    ru: { whatToDo: 'Поговори со Старейшиной у оттаявшего родника (E)', whereToGo: 'К латунному садовому крану в центре оттепели' },
+    en: { whatToDo: 'Speak with the Elder at the spring thaw (E)', whereToGo: 'Toward the brass garden tap beside the melted pool' },
+  },
+  ch13_siphons: {
+    ru: { whatToDo: 'Отрегулируй 3 вентиля медных сифонов плиты (E)', whereToGo: 'К латунным барашкам вокруг чугунных конфорок' },
+    en: { whatToDo: 'Tune 3 brass siphon valves on the stove pipes (E)', whereToGo: 'Toward the glowing valve handles around the cast-iron grates' },
+  },
+  ch13_stove: {
+    ru: { whatToDo: 'Осмотри 2 заметки тепловых потоков (E)', whereToGo: 'На тёплых уступах у конфорок и медных колен' },
+    en: { whatToDo: 'Inspect 2 stove thermal notes (E)', whereToGo: 'Along the copper bends beside the stove grates' },
+  },
+  ch14_beacons: {
+    ru: { whatToDo: 'Зажги 3 солнечных маяка подоконника (E)', whereToGo: 'Вокруг астролябии Трёх Солнц на светлом уступе' },
+    en: { whatToDo: 'Kindle 3 solar beacons on the sill (E)', whereToGo: 'Around the Three-Sun Astrolabe on the bright ledge' },
+  },
+  ch14_phase: {
+    ru: { whatToDo: 'Синхронизируй хаотическую фазу Трёх Солнц (E)', whereToGo: 'К вращающимся кольцам астролябии; при вспышке жми Бочку (T)' },
+    en: { whatToDo: 'Align the Chaotic Phase on the astrolabe (E)', whereToGo: 'At the spinning brass rings; use Tun (T) during surges' },
+  },
+  ch14_colony: {
+    ru: { whatToDo: 'Разбуди Сусю и скрытую колонию (E)', whereToGo: 'К светящемуся свёртку под тремя светилами' },
+    en: { whatToDo: 'Awaken Susya and the hidden colony (E)', whereToGo: 'At the radiant bundle beneath the Three Suns' },
+  },
+  exit: {
+    ru: { whatToDo: 'Подойди к Храму Росы и нажми E / тап для перехода дальше', whereToGo: 'К высокому золотисто-бирюзовому лучу портала' },
+    en: { whatToDo: 'Step into the glowing Dew Sanctuary and press E / tap', whereToGo: 'Follow the bright teal-gold portal spire ahead' },
+  },
+};
+
+export function formatRelativeDirection(
+  bearingRad: number | null | undefined,
+  isRu: boolean
+): string | null {
+  if (typeof bearingRad !== 'number' || !Number.isFinite(bearingRad)) return null;
+  const deg = (bearingRad * 180) / Math.PI;
+  const a = ((deg % 360) + 360) % 360;
+  // 0 = ahead, 90 = right, 180 = behind, 270 = left
+  if (a < 22.5 || a >= 337.5) return isRu ? 'прямо впереди' : 'straight ahead';
+  if (a < 67.5) return isRu ? 'впереди справа' : 'ahead-right';
+  if (a < 112.5) return isRu ? 'справа' : 'to the right';
+  if (a < 157.5) return isRu ? 'сзади справа' : 'back-right';
+  if (a < 202.5) return isRu ? 'позади' : 'behind you';
+  if (a < 247.5) return isRu ? 'сзади слева' : 'back-left';
+  if (a < 292.5) return isRu ? 'слева' : 'to the left';
+  return isRu ? 'впереди слева' : 'ahead-left';
+}
+
+export function getGuideStepAdvice(
+  chapter: ChapterId,
+  stepId: string,
+  isRu: boolean
+): GuideStepAdvice {
+  const entry = GUIDE_ADVICE_BY_STEP[stepId];
+  if (entry) return isRu ? entry.ru : entry.en;
+  if (stepId === 'exit') {
+    return isRu ? GUIDE_ADVICE_BY_STEP.exit.ru : GUIDE_ADVICE_BY_STEP.exit.en;
+  }
+  return isRu
+    ? {
+        whatToDo: `Выполни задачу главы ${chapter} рядом с активным маяком (E)`,
+        whereToGo: 'Следуй за светящейся тропой из капель росы',
+      }
+    : {
+        whatToDo: `Complete the Chapter ${chapter} objective at the active beacon (E)`,
+        whereToGo: 'Follow the glowing trail of dew pearls ahead',
+      };
 }
 
 export type { GuideMode };

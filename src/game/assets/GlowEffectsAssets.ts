@@ -39,6 +39,24 @@ const FEATHER_LANDMARK_SPOTS: readonly [number, number, number][] = [
   [-9.8, 1.2, -0.75],
 ];
 
+const STEM_NORMAL_SCALE = new THREE.Vector2(0.35, 0.35);
+const _clusterPos = new THREE.Vector3();
+const _clusterEuler = new THREE.Euler();
+const _clusterQuat = new THREE.Quaternion();
+const _clusterScale = new THREE.Vector3();
+const _clusterMat = new THREE.Matrix4();
+
+function toNonIndexedPart(raw: THREE.BufferGeometry, disposeInput = true): THREE.BufferGeometry {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  if (disposeInput) raw.dispose();
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  const pos = g.getAttribute('position');
+  if (!g.getAttribute('uv')) {
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
+  }
+  return g;
+}
+
 // Step 7: Giant Refractive Dew-Sanctuary + PointLight + Bloom integration + Sky Beacon Beam
 export function buildDewSanctuaryAsset(params: {
   exitPoint: THREE.Vector3;
@@ -77,6 +95,56 @@ export function buildDewSanctuaryAsset(params: {
   if (stamenAntherGeo !== stamenAntherIndexed) stamenAntherIndexed.dispose();
   const outerDewGeo = new THREE.SphereGeometry(1.22, 32, 24);
   const innerCoreGeo = new THREE.IcosahedronGeometry(0.56, 2);
+  const causticVortexCurveA = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.76, -0.35, 0),
+    new THREE.Vector3(0, 0.05, 0.78),
+    new THREE.Vector3(-0.76, 0.36, 0),
+    new THREE.Vector3(0, -0.05, -0.78),
+    new THREE.Vector3(0.76, -0.35, 0),
+  ]);
+  const causticVortexCurveB = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.72, -0.32, 0.12),
+    new THREE.Vector3(0.12, 0.38, -0.72),
+    new THREE.Vector3(0.72, 0.28, -0.12),
+    new THREE.Vector3(-0.12, -0.34, 0.72),
+    new THREE.Vector3(-0.72, -0.32, 0.12),
+  ]);
+  const causticFilamentAGeo = new THREE.TubeGeometry(causticVortexCurveA, 32, 0.022, 6, true);
+  const causticFilamentBGeo = new THREE.TubeGeometry(causticVortexCurveB, 32, 0.018, 6, true);
+  const causticBasinGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.45, 0.03),
+      new THREE.Vector2(0.92, 0.012),
+      new THREE.Vector2(1.26, 0.046),
+      new THREE.Vector2(1.38, 0.015),
+      new THREE.Vector2(0.001, 0.0),
+    ],
+    28
+  );
+  causticBasinGeo.computeVertexNormals();
+  const stamenDewDropGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.048, 0.018),
+      new THREE.Vector2(0.042, 0.068),
+      new THREE.Vector2(0.016, 0.118),
+      new THREE.Vector2(0.001, 0.14),
+    ],
+    10
+  );
+  stamenDewDropGeo.computeVertexNormals();
+  const microDewPrismGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.001, -0.06),
+      new THREE.Vector2(0.046, -0.02),
+      new THREE.Vector2(0.044, 0.025),
+      new THREE.Vector2(0.016, 0.072),
+      new THREE.Vector2(0.001, 0.095),
+    ],
+    8
+  );
+  microDewPrismGeo.computeVertexNormals();
   const pearlGeo = new THREE.SphereGeometry(0.14, 10, 8);
   const crystalSatGeo = new THREE.OctahedronGeometry(0.11, 0);
   const orbitRingGeo = new THREE.TorusGeometry(1.78, 0.026, 8, 42);
@@ -109,6 +177,18 @@ export function buildDewSanctuaryAsset(params: {
     roughness: 0.16,
     metalness: 0.12,
   });
+  const causticBasinMat = new THREE.MeshPhysicalMaterial({
+    color: 0x67e8f9,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.95,
+    roughness: 0.08,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  mats.applyBioCausticShader(causticBasinMat, 'sanctuary-basin-caustic-v1', 1.25);
   const exitBeamMat = new THREE.MeshBasicMaterial({
     color: 0xfde68a,
     transparent: true,
@@ -134,6 +214,11 @@ export function buildDewSanctuaryAsset(params: {
     stamenAntherGeo,
     outerDewGeo,
     innerCoreGeo,
+    causticFilamentAGeo,
+    causticFilamentBGeo,
+    causticBasinGeo,
+    stamenDewDropGeo,
+    microDewPrismGeo,
     pearlGeo,
     crystalSatGeo,
     orbitRingGeo,
@@ -144,6 +229,7 @@ export function buildDewSanctuaryAsset(params: {
     brassMat,
     crystalSepalMat,
     exitCoreMat,
+    causticBasinMat,
     exitBeamMat,
     exitRingMat,
     exitShellMat,
@@ -160,6 +246,11 @@ export function buildDewSanctuaryAsset(params: {
   cradle.receiveShadow = true;
   exitBeacon.add(cradle);
 
+  const causticBasin = new THREE.Mesh(causticBasinGeo, causticBasinMat);
+  causticBasin.position.y = 0.34;
+  causticBasin.renderOrder = 1;
+  exitBeacon.add(causticBasin);
+
   const bezel = new THREE.Mesh(bezelGeo, brassMat);
   bezel.rotation.x = Math.PI / 2;
   bezel.position.y = 0.44;
@@ -168,6 +259,7 @@ export function buildDewSanctuaryAsset(params: {
 
   const petalParts: THREE.BufferGeometry[] = [];
   const stamenParts: THREE.BufferGeometry[] = [];
+  const stamenTipParts: THREE.BufferGeometry[] = [];
   for (let p = 0; p < 6; p++) {
     const ang = (p / 6) * Math.PI * 2;
     const part = sepalProtoGeo.clone();
@@ -186,6 +278,10 @@ export function buildDewSanctuaryAsset(params: {
     anther.rotateY(stamAng);
     anther.translate(Math.sin(stamAng) * 1.18, 1.06, Math.cos(stamAng) * 1.18);
     stamenParts.push(anther);
+
+    const dewTip = toNonIndexedPart(stamenDewDropGeo, false);
+    dewTip.translate(Math.sin(stamAng) * 1.19, 1.13, Math.cos(stamAng) * 1.19);
+    stamenTipParts.push(dewTip);
   }
   const mergedPetals = mergeGeometries(petalParts);
   for (let i = 0; i < petalParts.length; i++) petalParts[i].dispose();
@@ -202,6 +298,12 @@ export function buildDewSanctuaryAsset(params: {
   stamensMesh.castShadow = true;
   exitBeacon.add(stamensMesh);
 
+  const mergedStamenTips = mergeGeometries(stamenTipParts, false);
+  for (let i = 0; i < stamenTipParts.length; i++) stamenTipParts[i].dispose();
+  disposables.push(mergedStamenTips);
+  const stamenTipsMesh = new THREE.Mesh(mergedStamenTips, mats.webNodeMat);
+  exitBeacon.add(stamenTipsMesh);
+
   const innerCore = new THREE.Mesh(innerCoreGeo, exitCoreMat);
   innerCore.position.y = 1.24;
   exitBeacon.add(innerCore);
@@ -217,19 +319,55 @@ export function buildDewSanctuaryAsset(params: {
   const orbitRing = new THREE.Mesh(orbitRingGeo, brassMat);
   orbitRing.rotation.set(Math.PI / 2 - 0.24, 0, 0.16);
   exitSatellites.add(orbitRing);
+  const causticFilamentA = new THREE.Mesh(causticFilamentAGeo, mats.webNodeMat);
+  const causticFilamentB = new THREE.Mesh(causticFilamentBGeo, crystalSepalMat);
+  exitSatellites.add(causticFilamentA, causticFilamentB);
+  const pearlParts: THREE.BufferGeometry[] = [];
+  const shardParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const pearl = new THREE.Mesh(pearlGeo, mats.webNodeMat);
-    pearl.position.set(Math.cos(ang) * 1.62, Math.sin(i * 1.7) * 0.35, Math.sin(ang) * 1.62);
-    pearl.scale.setScalar(0.65 + (i % 3) * 0.25);
-    exitSatellites.add(pearl);
+    const pearlPart = toNonIndexedPart(pearlGeo, false);
+    const pScale = 0.65 + (i % 3) * 0.25;
+    pearlPart.scale(pScale, pScale, pScale);
+    pearlPart.translate(Math.cos(ang) * 1.62, Math.sin(i * 1.7) * 0.35, Math.sin(ang) * 1.62);
+    pearlParts.push(pearlPart);
 
     const cAng = ang + Math.PI / 6;
-    const shard = new THREE.Mesh(crystalSatGeo, crystalSepalMat);
-    shard.position.set(Math.cos(cAng) * 1.84, -Math.sin(i * 1.4) * 0.28, Math.sin(cAng) * 1.84);
-    shard.rotation.set(0.3, cAng, 0.2);
-    exitSatellites.add(shard);
+    const shardPart = toNonIndexedPart(crystalSatGeo, false);
+    _clusterEuler.set(0.3, cAng, 0.2);
+    _clusterQuat.setFromEuler(_clusterEuler);
+    _clusterPos.set(Math.cos(cAng) * 1.84, -Math.sin(i * 1.4) * 0.28, Math.sin(cAng) * 1.84);
+    _clusterScale.set(1, 1, 1);
+    _clusterMat.compose(_clusterPos, _clusterQuat, _clusterScale);
+    shardPart.applyMatrix4(_clusterMat);
+    shardParts.push(shardPart);
   }
+  const mergedPearlsGeo = mergeGeometries(pearlParts, false);
+  for (let i = 0; i < pearlParts.length; i++) pearlParts[i].dispose();
+  const mergedShardsGeo = mergeGeometries(shardParts, false);
+  for (let i = 0; i < shardParts.length; i++) shardParts[i].dispose();
+  disposables.push(mergedPearlsGeo, mergedShardsGeo);
+  const pearlsMesh = new THREE.Mesh(mergedPearlsGeo, mats.webNodeMat);
+  const shardsMesh = new THREE.Mesh(mergedShardsGeo, crystalSepalMat);
+  exitSatellites.add(pearlsMesh, shardsMesh);
+
+  // 18 orbiting micro-dew prisms (InstancedMesh, 1 draw call)
+  const dewPrismInst = new THREE.InstancedMesh(microDewPrismGeo, crystalSepalMat, 18);
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const rad = 1.38 + (i % 3) * 0.19;
+    _clusterPos.set(Math.cos(a) * rad, Math.sin(i * 2.1) * 0.44, Math.sin(a) * rad);
+    _clusterEuler.set(0.22 * Math.sin(i), a, 0.18 * Math.cos(i));
+    _clusterQuat.setFromEuler(_clusterEuler);
+    const s = 0.72 + (i % 4) * 0.18;
+    _clusterScale.set(s, s, s);
+    _clusterMat.compose(_clusterPos, _clusterQuat, _clusterScale);
+    dewPrismInst.setMatrixAt(i, _clusterMat);
+  }
+  dewPrismInst.instanceMatrix.needsUpdate = true;
+  dewPrismInst.computeBoundingSphere();
+  disposables.push(dewPrismInst);
+  exitSatellites.add(dewPrismInst);
   exitBeacon.add(exitSatellites);
 
   const exitSkyBeam = new THREE.Mesh(skyBeamGeo, exitBeamMat);
@@ -258,12 +396,21 @@ export function buildDewSanctuaryAsset(params: {
   const staticSanctuaryNodes: THREE.Object3D[] = [
     plinth,
     cradle,
+    causticBasin,
     bezel,
     petalsMesh,
     stamensMesh,
+    stamenTipsMesh,
     innerCore,
     giantDewDrop,
     orbitRing,
+    causticFilamentA,
+    causticFilamentB,
+    pearlsMesh,
+    shardsMesh,
+    dewPrismInst,
+    innerSpire,
+    innerPulse,
     sanctuaryLight,
   ];
   for (let i = 0; i < staticSanctuaryNodes.length; i++) {
@@ -340,7 +487,7 @@ export function buildGlowMushroomCluster(params: {
     emissiveIntensity: 0.28,
     roughness: 0.72,
     normalMap: mats.cuticleNormal,
-    normalScale: new THREE.Vector2(0.35, 0.35),
+    normalScale: STEM_NORMAL_SCALE,
   });
   const disposables: { dispose: () => void }[] = [capGlowMat, stemMat];
   const cushionGeo = sharedCushionGeo ?? new THREE.SphereGeometry(0.55, 12, 8);
@@ -360,29 +507,47 @@ export function buildGlowMushroomCluster(params: {
   cushion.receiveShadow = true;
   g.add(cushion);
 
+  const stemParts: THREE.BufferGeometry[] = [];
+  const capParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < MUSHROOM_CLUSTER_SPECS.length; i++) {
     const sp = MUSHROOM_CLUSTER_SPECS[i];
-    const mGroup = new THREE.Group();
-    mGroup.position.set(sp.ox, 0.06, sp.oz);
-    mGroup.rotation.set(sp.tiltX, sp.rotY, sp.tiltZ);
-    mGroup.scale.setScalar(sp.sc);
+    _clusterPos.set(sp.ox, 0.06, sp.oz);
+    _clusterEuler.set(sp.tiltX, sp.rotY, sp.tiltZ);
+    _clusterQuat.setFromEuler(_clusterEuler);
+    _clusterScale.setScalar(sp.sc);
+    _clusterMat.compose(_clusterPos, _clusterQuat, _clusterScale);
 
-    const stem = new THREE.Mesh(mushroomStemGeo, stemMat);
-    stem.position.y = 0.32;
-    stem.castShadow = true;
+    const stemPart = toNonIndexedPart(mushroomStemGeo, false);
+    stemPart.translate(0, 0.32, 0);
+    stemPart.applyMatrix4(_clusterMat);
+    stemParts.push(stemPart);
 
-    const annulus = new THREE.Mesh(annulusGeo, stemMat);
-    annulus.position.y = 0.44;
+    const annulusPart = toNonIndexedPart(annulusGeo, false);
+    annulusPart.translate(0, 0.44, 0);
+    annulusPart.applyMatrix4(_clusterMat);
+    stemParts.push(annulusPart);
 
-    const gill = new THREE.Mesh(gillGeo, capGlowMat);
-    gill.position.y = 0.57;
+    const gillPart = toNonIndexedPart(gillGeo, false);
+    gillPart.translate(0, 0.57, 0);
+    gillPart.applyMatrix4(_clusterMat);
+    capParts.push(gillPart);
 
-    const cap = new THREE.Mesh(mushroomCapGeo, capGlowMat);
-    cap.position.y = 0.56;
-    cap.castShadow = true;
-    mGroup.add(stem, annulus, gill, cap);
-    g.add(mGroup);
+    const capPart = toNonIndexedPart(mushroomCapGeo, false);
+    capPart.translate(0, 0.56, 0);
+    capPart.applyMatrix4(_clusterMat);
+    capParts.push(capPart);
   }
+  const mergedStemsGeo = mergeGeometries(stemParts, false);
+  for (let i = 0; i < stemParts.length; i++) stemParts[i].dispose();
+  const mergedCapsGeo = mergeGeometries(capParts, false);
+  for (let i = 0; i < capParts.length; i++) capParts[i].dispose();
+  disposables.push(mergedStemsGeo, mergedCapsGeo);
+
+  const stemsMesh = new THREE.Mesh(mergedStemsGeo, stemMat);
+  stemsMesh.castShadow = true;
+  const capsMesh = new THREE.Mesh(mergedCapsGeo, capGlowMat);
+  capsMesh.castShadow = true;
+  g.add(stemsMesh, capsMesh);
 
   let mergedSpores = sharedSporeRingGeo;
   if (!mergedSpores) {
@@ -401,6 +566,32 @@ export function buildGlowMushroomCluster(params: {
     disposables.push(mergedSpores);
   }
   g.add(new THREE.Mesh(mergedSpores, capGlowMat));
+
+  // Sculpted LatheGeometry crown dew beads nested on the moss cushion rim
+  const crownDewProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.044, 0.004),
+    new THREE.Vector2(0.052, 0.022),
+    new THREE.Vector2(0.041, 0.049),
+    new THREE.Vector2(0.018, 0.072),
+    new THREE.Vector2(0.0, 0.081),
+  ];
+  const crownDewTemplate = new THREE.LatheGeometry(crownDewProfile, 10);
+  const crownDewParts: THREE.BufferGeometry[] = [];
+  for (let d = 0; d < 5; d++) {
+    const ang = (d / 5) * Math.PI * 2 + 0.55;
+    const rad = 0.44 + (d % 2) * 0.11;
+    const sc = 0.72 + (d % 3) * 0.24;
+    const dropPart = toNonIndexedPart(crownDewTemplate, false);
+    dropPart.scale(sc, sc, sc);
+    dropPart.translate(Math.cos(ang) * rad, 0.125 - (d % 2) * 0.018, Math.sin(ang) * rad);
+    crownDewParts.push(dropPart);
+  }
+  crownDewTemplate.dispose();
+  const mergedCrownDewGeo = mergeGeometries(crownDewParts, false);
+  for (let i = 0; i < crownDewParts.length; i++) crownDewParts[i].dispose();
+  disposables.push(mergedCrownDewGeo);
+  g.add(new THREE.Mesh(mergedCrownDewGeo, mats.waterMat));
 
   g.position.set(x, y, z);
   g.traverse((obj) => {
@@ -441,18 +632,32 @@ export function buildFeatherLandmarks(params: {
       roughness: 0.32,
       clearcoat: 0.65,
     });
-    disposables.push(fGeo, rachisGeo, rachisMat);
-
+    const featherParts: THREE.BufferGeometry[] = [];
+    const rachisParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < FEATHER_LANDMARK_SPOTS.length; i++) {
       const [fx, fz, rotY] = FEATHER_LANDMARK_SPOTS[i];
-      const fGrp = new THREE.Group();
-      const feather = new THREE.Mesh(fGeo, mats.featherMat);
-      const rachis = new THREE.Mesh(rachisGeo, rachisMat);
-      fGrp.add(feather, rachis);
-      fGrp.position.set(fx, groundHeightAt(fx, fz) + 0.18, fz);
-      fGrp.rotation.set(-Math.PI / 2 + 0.18, rotY, 0.15);
-      group.add(fGrp);
+      _clusterPos.set(fx, groundHeightAt(fx, fz) + 0.18, fz);
+      _clusterEuler.set(-Math.PI / 2 + 0.18, rotY, 0.15);
+      _clusterQuat.setFromEuler(_clusterEuler);
+      _clusterScale.set(1, 1, 1);
+      _clusterMat.compose(_clusterPos, _clusterQuat, _clusterScale);
+
+      const fPart = toNonIndexedPart(fGeo, false);
+      fPart.applyMatrix4(_clusterMat);
+      featherParts.push(fPart);
+
+      const rPart = toNonIndexedPart(rachisGeo, false);
+      rPart.applyMatrix4(_clusterMat);
+      rachisParts.push(rPart);
     }
+    fGeo.dispose();
+    rachisGeo.dispose();
+    const mergedFeatherGeo = mergeGeometries(featherParts, false);
+    for (let i = 0; i < featherParts.length; i++) featherParts[i].dispose();
+    const mergedRachisGeo = mergeGeometries(rachisParts, false);
+    for (let i = 0; i < rachisParts.length; i++) rachisParts[i].dispose();
+    disposables.push(mergedFeatherGeo, mergedRachisGeo, rachisMat);
+    group.add(new THREE.Mesh(mergedFeatherGeo, mats.featherMat), new THREE.Mesh(mergedRachisGeo, rachisMat));
   }
 
   group.traverse((obj) => {

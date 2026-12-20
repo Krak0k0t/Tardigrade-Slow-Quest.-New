@@ -194,6 +194,11 @@ export type TranslationKeys = {
   guideSubtle: string;
   guideFull: string;
   guideModeHint: string;
+  guideOnBadge: string;
+  guideOffBadge: string;
+  guideWhatLabel: string;
+  guideWhereLabel: string;
+  webglRestoringLabel: string;
   pathOpenTitle: string;
   ctaNextLevel: string;
   ctaNextLevelFinale: string;
@@ -426,6 +431,11 @@ const EN: TranslationKeys = {
   guideSubtle: 'Subtle',
   guideFull: 'Full',
   guideModeHint: 'Shows live checklist, target markers, and a trail of dew pearls.',
+  guideOnBadge: 'Guide: On',
+  guideOffBadge: 'Guide: Off',
+  guideWhatLabel: 'What to do',
+  guideWhereLabel: 'Where to go',
+  webglRestoringLabel: 'Restoring 3D scene graphics…',
   pathOpenTitle: 'Path Unlocked',
   ctaNextLevel: 'Swim Onward',
   ctaNextLevelFinale: 'Witness Grand Finale',
@@ -658,6 +668,11 @@ const RU: TranslationKeys = {
   guideSubtle: 'Умеренный',
   guideFull: 'Полный',
   guideModeHint: 'Чек-лист шагов, маяк цели и светящаяся тропа из росы.',
+  guideOnBadge: 'Проводник: Вкл',
+  guideOffBadge: 'Проводник: Выкл',
+  guideWhatLabel: 'Что делать',
+  guideWhereLabel: 'Куда идти',
+  webglRestoringLabel: 'Восстановление 3D-графики…',
   pathOpenTitle: 'Путь открыт',
   ctaNextLevel: 'Плыви дальше',
   ctaNextLevelFinale: 'Встретить Большой финал',

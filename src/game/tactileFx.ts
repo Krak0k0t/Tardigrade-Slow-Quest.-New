@@ -154,3 +154,39 @@ export function stepTactileFx(
   target.fovKick = state.fovKick;
   return target;
 }
+
+export interface SquashSpringState {
+  value: number;
+  velocity: number;
+}
+
+/**
+ * Damped spring integrator for elastic landing squash & jump/bounce rebound.
+ */
+export function stepSquashSpring(
+  spring: SquashSpringState,
+  target: number,
+  rawDt: number,
+  stiffness = 220,
+  damping = 17
+): number {
+  const safeDt = Number.isFinite(rawDt) ? Math.min(0.05, Math.max(0.001, rawDt)) : 0.016;
+  const safeTarget = Number.isFinite(target) ? target : 1.0;
+  if (!Number.isFinite(spring.value)) spring.value = safeTarget;
+  if (!Number.isFinite(spring.velocity)) spring.velocity = 0;
+
+  // Two sub-steps guarantee unconditional numerical stability up to 50ms frame spikes
+  const subDt = safeDt * 0.5;
+  for (let s = 0; s < 2; s++) {
+    const accel = (safeTarget - spring.value) * stiffness - spring.velocity * damping;
+    spring.velocity += accel * subDt;
+    spring.value += spring.velocity * subDt;
+  }
+  spring.value = Math.max(0.62, Math.min(1.42, spring.value));
+  if (Math.abs(spring.value - safeTarget) < 1e-4 && Math.abs(spring.velocity) < 1e-4) {
+    spring.value = safeTarget;
+    spring.velocity = 0;
+  }
+  return spring.value;
+}
+

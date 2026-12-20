@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -18,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import { audioEngine } from '../game/audioEngine';
-import { activePhotoChallenges } from '../game/photoChallenges';
 import { GameHUDProps, useHudController } from '../hooks/useHudController';
 import { getChapterTitle, pickText, TranslationKeys } from '../i18n/translations';
 import { EdgeArrowOverlay } from './EdgeArrowOverlay';
@@ -65,6 +64,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
     onCloseDialogue,
     onCapturePhoto,
     onProceedNextChapter,
+    onToggleGuideMode,
   } = props;
 
   const [questSheetOpen, setQuestSheetOpen] = useState(false);
@@ -76,8 +76,123 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
     includeMobileStep: true,
   });
 
+  const moistureScaleStyle = useMemo<React.CSSProperties>(
+    () => ({ transform: `scaleX(${Math.max(0, Math.min(1, hud.moisture / 100))})` }),
+    [hud.moisture]
+  );
+
+  const energyScaleStyle = useMemo<React.CSSProperties>(
+    () => ({ transform: `scaleX(${Math.max(0, Math.min(1, hud.chewingEnergy / 100))})` }),
+    [hud.chewingEnergy]
+  );
+
+  const patienceScaleStyle = useMemo<React.CSSProperties>(
+    () => ({ transform: `scaleX(${Math.min(1, hud.patienceProgress)})` }),
+    [hud.patienceProgress]
+  );
+
+  const waterAngleDeg =
+    hud.waterSenseActive && hud.nearestWaterAngle !== null
+      ? Math.round((hud.nearestWaterAngle * 180) / Math.PI)
+      : null;
+  const radarCompassStyle = useMemo<React.CSSProperties | undefined>(
+    () => (waterAngleDeg !== null ? { transform: `rotate(${waterAngleDeg}deg)` } : undefined),
+    [waterAngleDeg]
+  );
+
+  const handleCaptureClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('droplet');
+      onCapturePhoto?.();
+    },
+    [onCapturePhoto]
+  );
+
+  const handleExitPhotoClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      onTogglePhotoMode();
+    },
+    [onTogglePhotoMode]
+  );
+
+  const handleToggleQuestSheet = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    audioEngine.playMenuClick('moss');
+    setUtilityDrawerOpen(false);
+    setQuestSheetOpen((v) => !v);
+  }, []);
+
+  const handleResetViewClick = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    onResetCamera();
+  }, [onResetCamera]);
+
+  const handleToggleUtilityDrawer = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    setQuestSheetOpen(false);
+    setUtilityDrawerOpen((v) => !v);
+  }, []);
+
+  const handlePauseBtnClick = useCallback(() => {
+    audioEngine.playMenuClick('chitin');
+    onOpenPause();
+  }, [onOpenPause]);
+
+  const handleCloseUtilityDrawer = useCallback(() => setUtilityDrawerOpen(false), []);
+
+  const handleDrawerDiaryClick = useCallback(() => {
+    setUtilityDrawerOpen(false);
+    onOpenDiary();
+  }, [onOpenDiary]);
+
+  const handleDrawerPhotoClick = useCallback(() => {
+    setUtilityDrawerOpen(false);
+    onTogglePhotoMode();
+  }, [onTogglePhotoMode]);
+
+  const handleDrawerMuteClick = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    onToggleMute();
+  }, [onToggleMute]);
+
+  const handleDrawerPauseClick = useCallback(() => {
+    setUtilityDrawerOpen(false);
+    onOpenPause();
+  }, [onOpenPause]);
+
+  const handleOpenQuestFromStepPill = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    setUtilityDrawerOpen(false);
+    setQuestSheetOpen(true);
+  }, []);
+
+  const handleInteractClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.currentTarget.blur();
+      audioEngine.playMenuClick('droplet');
+      onInteract();
+    },
+    [onInteract]
+  );
+
+  const handleCloseDialogueClick = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    onCloseDialogue();
+  }, [onCloseDialogue]);
+
+  const handleProceedClick = useCallback(() => {
+    audioEngine.playMenuClick('droplet');
+    onProceedNextChapter();
+  }, [onProceedNextChapter]);
+
+  const handleDrawerGuideClick = useCallback(() => {
+    audioEngine.playMenuClick('moss');
+    onToggleGuideMode?.();
+  }, [onToggleGuideMode]);
+
   if (isPhotoMode) {
-    const dailyCards = activePhotoChallenges(saveState.dayCount);
     const doneIds = saveState.puzzles.photoDoneIds ?? [];
     return (
       <div
@@ -87,7 +202,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
       >
         <div className="flex items-start justify-between gap-2">
           <div className="pointer-events-auto world-panel !bg-[#06120e]/85 border-[#c2a35a]/45 px-2.5 py-1.5 max-w-[54vw] space-y-0.5">
-            {dailyCards.map((c) => {
+            {ctrl.photoChallenges.map((c) => {
               const done = doneIds.includes(c.id);
               return (
                 <div
@@ -107,11 +222,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
               <button
                 type="button"
                 data-testid="photo-capture-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  audioEngine.playMenuClick('droplet');
-                  onCapturePhoto();
-                }}
+                onClick={handleCaptureClick}
                 className="pointer-events-auto inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-full bg-[#c2a35a] text-[#120e05] text-xs font-bold cursor-pointer shadow-lg touch-manipulation"
               >
                 <Camera className="w-4 h-4" />
@@ -120,10 +231,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
             )}
             <button
               type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onTogglePhotoMode();
-              }}
+              onClick={handleExitPhotoClick}
               className="pointer-events-auto inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-full bg-[#06120e]/85 border border-[#c2a35a]/50 text-emerald-100 text-xs font-semibold cursor-pointer shadow-lg touch-manipulation"
             >
               <X className="w-4 h-4" />
@@ -174,7 +282,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
         <div
           aria-hidden="true"
           className="fixed inset-0 pointer-events-none transition-opacity duration-500"
-          style={{ background: ctrl.vignetteBg }}
+          style={ctrl.vignetteStyle}
         />
       )}
 
@@ -193,12 +301,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
             type="button"
             data-testid="top-left-resources"
             aria-expanded={questSheetOpen}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              audioEngine.playMenuClick('moss');
-              setUtilityDrawerOpen(false);
-              setQuestSheetOpen((v) => !v);
-            }}
+            onClick={handleToggleQuestSheet}
             className={`pointer-events-auto w-full ${
               isLandscapePhone ? 'h-9 px-2' : 'h-11 px-2.5'
             } rounded-full bg-[#06120e]/80 border flex items-center gap-2 text-left touch-manipulation cursor-pointer ${
@@ -216,7 +319,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-sky-400 origin-left transition-transform duration-150"
-                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, hud.moisture / 100))})` }}
+                    style={moistureScaleStyle}
                   />
                 </div>
               </div>
@@ -233,9 +336,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-emerald-400 origin-left transition-transform duration-150"
-                    style={{
-                      transform: `scaleX(${Math.max(0, Math.min(1, hud.chewingEnergy / 100))})`,
-                    }}
+                    style={energyScaleStyle}
                   />
                 </div>
               </div>
@@ -288,6 +389,9 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 fallbackSummary={ctrl.typedObjective}
                 compact
                 targetDistance={ctrl.targetDistance}
+                targetBearingRad={ctrl.targetBearingRad}
+                isRu={ctrl.isRu}
+                onToggleGuideMode={onToggleGuideMode}
               />
             </div>
           )}
@@ -298,10 +402,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
           <button
             type="button"
             data-testid="mobile-reset-view"
-            onClick={() => {
-              audioEngine.playMenuClick('moss');
-              onResetCamera();
-            }}
+            onClick={handleResetViewClick}
             aria-label={t.resetCamera}
             title={t.resetCamera}
             className={topActionBtnClass}
@@ -312,11 +413,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
           <button
             type="button"
             data-testid="mobile-drawer-toggle"
-            onClick={() => {
-              audioEngine.playMenuClick('moss');
-              setQuestSheetOpen(false);
-              setUtilityDrawerOpen((v) => !v);
-            }}
+            onClick={handleToggleUtilityDrawer}
             aria-label={t.moreMenu}
             title={t.moreMenu}
             aria-expanded={utilityDrawerOpen}
@@ -327,10 +424,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
 
           <button
             type="button"
-            onClick={() => {
-              audioEngine.playMenuClick('chitin');
-              onOpenPause();
-            }}
+            onClick={handlePauseBtnClick}
             aria-label={t.pausedTitle}
             title={t.pausedTitle}
             className={topActionBtnClass}
@@ -348,7 +442,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 <span className="text-[11px] font-semibold text-[#efe6d2]">{t.moreMenu}</span>
                 <button
                   type="button"
-                  onClick={() => setUtilityDrawerOpen(false)}
+                  onClick={handleCloseUtilityDrawer}
                   aria-label={t.close}
                   className="w-9 h-9 rounded-lg bg-black/55 border border-[#c2a35a]/30 flex items-center justify-center text-emerald-100 cursor-pointer"
                 >
@@ -358,10 +452,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
               <div className="grid grid-cols-4 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setUtilityDrawerOpen(false);
-                    onOpenDiary();
-                  }}
+                  onClick={handleDrawerDiaryClick}
                   aria-label={t.abilityDiary}
                   className="world-jelly-btn h-11 rounded-xl bg-black/55 border border-[#c2a35a]/35 flex items-center justify-center text-emerald-100 cursor-pointer active:scale-95 touch-manipulation"
                 >
@@ -369,10 +460,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setUtilityDrawerOpen(false);
-                    onTogglePhotoMode();
-                  }}
+                  onClick={handleDrawerPhotoClick}
                   aria-label={t.photoMode}
                   className="world-jelly-btn h-11 rounded-xl bg-black/55 border border-[#c2a35a]/35 flex items-center justify-center text-sky-200 cursor-pointer active:scale-95 touch-manipulation"
                 >
@@ -380,10 +468,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    audioEngine.playMenuClick('moss');
-                    onToggleMute();
-                  }}
+                  onClick={handleDrawerMuteClick}
                   aria-label={settings.muted ? t.unmuteAudio : t.muteAudio}
                   className="world-jelly-btn h-11 rounded-xl bg-black/55 border border-[#c2a35a]/35 flex items-center justify-center text-emerald-100 cursor-pointer active:scale-95 touch-manipulation"
                 >
@@ -395,16 +480,29 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setUtilityDrawerOpen(false);
-                    onOpenPause();
-                  }}
+                  onClick={handleDrawerPauseClick}
                   aria-label={t.pausedTitle}
                   className="world-jelly-btn h-11 rounded-xl bg-black/55 border border-[#c2a35a]/35 flex items-center justify-center text-[#c2a35a] cursor-pointer active:scale-95 touch-manipulation"
                 >
                   <Pause className="w-4 h-4" />
                 </button>
               </div>
+              {onToggleGuideMode && (
+                <button
+                  type="button"
+                  data-testid="mobile-guide-toggle"
+                  onClick={handleDrawerGuideClick}
+                  aria-pressed={ctrl.guideMode !== 'off'}
+                  className={`w-full h-10 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer active:scale-95 touch-manipulation ${
+                    ctrl.guideMode !== 'off'
+                      ? 'bg-cyan-400/20 border-cyan-300/55 text-cyan-100'
+                      : 'bg-black/55 border-[#c2a35a]/35 text-emerald-100/75'
+                  }`}
+                >
+                  <Compass className="w-4 h-4 shrink-0" />
+                  <span>{ctrl.guideMode !== 'off' ? t.guideOnBadge : t.guideOffBadge}</span>
+                </button>
+              )}
               <MusicControls
                 variant="title"
                 t={t}
@@ -461,9 +559,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
               >
                 <Compass
                   className="w-3 h-3 text-sky-300 transition-transform duration-150"
-                  style={{
-                    transform: `rotate(${Math.round((hud.nearestWaterAngle * 180) / Math.PI)}deg)`,
-                  }}
+                  style={radarCompassStyle}
                 />
                 {hud.nearestWaterDist !== null ? `${hud.nearestWaterDist.toFixed(1)}m` : t.dewRadarLabel}
               </span>
@@ -571,7 +667,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
             <div className="h-1.5 rounded-full bg-stone-800/90 overflow-hidden">
               <div
                 className="h-full bg-amber-300 transition-transform duration-100 origin-left"
-                style={{ transform: `scaleX(${Math.min(1, hud.patienceProgress)})` }}
+                style={patienceScaleStyle}
               />
             </div>
           </div>
@@ -610,11 +706,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
             <button
               type="button"
               data-testid="mobile-active-step-pill"
-              onClick={() => {
-                audioEngine.playMenuClick('moss');
-                setUtilityDrawerOpen(false);
-                setQuestSheetOpen(true);
-              }}
+              onClick={handleOpenQuestFromStepPill}
               className={`pointer-events-auto max-w-[92vw] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
                 settings.reducedEffects ? '' : 'backdrop-blur-md'
               } shadow-md touch-manipulation cursor-pointer ${
@@ -657,11 +749,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
               <button
                 type="button"
                 data-testid="nearby-interact-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  audioEngine.playMenuClick('droplet');
-                  onInteract();
-                }}
+                onClick={handleInteractClick}
                 className={`pointer-events-auto world-jelly-btn ${
                   isLandscapePhone ? 'min-h-[34px] px-3 text-[11px]' : 'min-h-[42px] px-4 text-xs'
                 } rounded-full bg-emerald-400/95 border border-[#c2a35a]/75 text-[#051810] font-bold shadow-lg cursor-pointer active:scale-95 touch-manipulation`}
@@ -684,16 +772,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
           data-testid="dialogue-card"
           data-hud-variant="mobile"
           aria-live="polite"
-          style={
-            ctrl.dragPos
-              ? {
-                  left: `${ctrl.dragPos.x}px`,
-                  top: `${ctrl.dragPos.y}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-                }
-              : undefined
-          }
+          style={ctrl.dialogueDragStyle}
           className={`pointer-events-auto fixed z-40 overflow-hidden world-panel !bg-[#06120e]/90 border-[#c2a35a]/55 dew-reveal ${
             isLandscapePhone ? 'space-y-1 p-2' : 'space-y-1.5 p-2.5'
           } ${
@@ -717,7 +796,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
               <GripHorizontal className="w-3.5 h-3.5 text-[#c2a35a]/75 shrink-0" />
               <span
                 className="font-display font-bold leading-tight truncate text-sm"
-                style={{ color: dialogue.speakerColor }}
+                style={ctrl.speakerColorStyle}
               >
                 {dialogue.speakerKey}
               </span>
@@ -725,10 +804,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                audioEngine.playMenuClick('moss');
-                onCloseDialogue();
-              }}
+              onClick={handleCloseDialogueClick}
               aria-label={t.close}
               className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-black/50 border border-[#c2a35a]/30 text-[#f3ead8] cursor-pointer shrink-0 touch-manipulation"
             >
@@ -892,10 +968,7 @@ const MobileHUDInner: React.FC<GameHUDProps> = (props) => {
         <button
           type="button"
           data-testid="cta-next-level"
-          onClick={() => {
-            audioEngine.playMenuClick('droplet');
-            onProceedNextChapter();
-          }}
+          onClick={handleProceedClick}
           className={`fixed z-40 pointer-events-auto cta-juicy min-h-[46px] px-4 py-2 rounded-full border border-[#fef3c7]/80 font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap touch-manipulation ${
             isLandscapePhone
               ? 'bottom-[calc(9.1rem+env(safe-area-inset-bottom))] right-[calc(0.9rem+env(safe-area-inset-right))]'

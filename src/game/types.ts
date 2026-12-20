@@ -312,5 +312,6 @@ export interface HudSnapshot {
   guideMode?: GuideMode;
   edgeArrow?: EdgeArrow | null;
   targetDistance?: number | null;
+  targetBearingRad?: number | null;
   targetKind?: InteractableKind | null;
 }

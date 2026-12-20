@@ -70,6 +70,35 @@ export interface TikhonRig {
 const SHARED_CONTACT_SHADOW_GEO = new THREE.CircleGeometry(1, 24);
 SHARED_CONTACT_SHADOW_GEO.rotateX(-Math.PI / 2);
 
+const MOTHER_OF_PEARL_NORMAL_SCALE = new THREE.Vector2(0.35, 0.35);
+const PATTERN_NORMAL_SCALE = new THREE.Vector2(0.3, 0.3);
+const BAND_PATTERN_POSITIONS: readonly (readonly [number, number, number])[] = [
+  [0, 0.99, 0.26],
+  [0, 1.02, -0.06],
+  [0, 0.96, -0.37],
+];
+const SPOT_PATTERN_POSITIONS: readonly (readonly [number, number, number])[] = [
+  [-0.19, 0.94, 0.26],
+  [0.19, 0.94, 0.26],
+  [-0.22, 0.96, -0.06],
+  [0.22, 0.96, -0.06],
+  [0, 0.87, -0.42],
+];
+const DORSAL_PATTERN_SPECS: Record<
+  Exclude<DorsalPattern, 'none' | 'mother_of_pearl'>,
+  { color: number; emissive: number; emissiveIntensity: number; roughness: number; clearcoat: number }
+> = {
+  moss_stripes: { color: 0x4ade80, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.32, clearcoat: 0.38 },
+  dew_spots: { color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.38, roughness: 0.14, clearcoat: 0.9 },
+  golden_amber: { color: 0xf59e0b, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.32, clearcoat: 0.9 },
+  starlight: { color: 0xc084fc, emissive: 0x7e22ce, emissiveIntensity: 0.85, roughness: 0.32, clearcoat: 0.38 },
+  chaotic_era: { color: 0xffc04d, emissive: 0xd97706, emissiveIntensity: 0.58, roughness: 0.22, clearcoat: 0.9 },
+  mycelium_glow: { color: 0x2dd4bf, emissive: 0x0f766e, emissiveIntensity: 0.85, roughness: 0.32, clearcoat: 0.38 },
+  sky_prism: { color: 0x60a5fa, emissive: 0x2563eb, emissiveIntensity: 0.58, roughness: 0.32, clearcoat: 0.9 },
+  frost_crystal: { color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.38, roughness: 0.14, clearcoat: 0.9 },
+  solar_astrolabe: { color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.85, roughness: 0.22, clearcoat: 0.9 },
+};
+
 function createContactShadow(
   mats: MaterialBank,
   radius = 1.15,
@@ -120,6 +149,114 @@ function sculptTergitePlateGeometry(
     pos.setXYZ(i, nx, ny, nz);
   }
   return prepareOrganicGeo(geo);
+}
+
+function sculptDunyaCarapaceGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.52, 28, 20);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = x / 0.52;
+    const ny = y / 0.52;
+    const nz = z / 0.52;
+    // Bivalved cladoceran silhouette: pinched ventral gape, rostral beak snout, dorsal carapace arch & hexagonal cell relief
+    const ventralCleft = ny < -0.15 && nz > -0.65 ? Math.exp(-nx * nx * 24) * 0.065 * (-ny - 0.15) : 0;
+    const rostrum = ny > 0.35 && nz > 0.38 ? Math.exp(-nx * nx * 10) * 0.16 * (nz - 0.38) : 0;
+    const reticulation = Math.sin(ny * 26) * Math.cos(nz * 22) * 0.0085;
+    const outX = x * (0.64 + (ny > 0 ? 0.04 : -0.05)) + (x >= 0 ? 1 : -1) * reticulation * 0.5;
+    const outY = y * 1.24 - rostrum * 0.22 + ventralCleft;
+    const outZ = z * 1.06 + rostrum + (ny < -0.55 ? -0.08 : 0);
+    pos.setXYZ(i, outX, outY, outZ);
+  }
+  return prepareOrganicGeo(geo);
+}
+
+/**
+ * Sculpts an asymmetric concave armored insect elytron shell with lateral epipleuron rim & humeral taper.
+ */
+function sculptGoshaElytronGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.42, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nz = Math.max(-1, Math.min(1, z / 0.42));
+    const taper = nz < 0 ? 1 - Math.pow(-nz, 1.55) * 0.62 : 1 - Math.pow(nz, 1.8) * 0.22;
+    const arch = Math.sin(((nz + 1) * 0.5) * Math.PI) * 0.055;
+    const suturalRim = Math.abs(x) < 0.09 ? 0.025 : 0;
+    const epipleuron = x * side > 0.22 ? -0.028 : 0;
+    pos.setXYZ(i, x * 0.66 * taper, y * 0.52 + arch + suturalRim + epipleuron, z * 1.9);
+  }
+  return prepareOrganicGeo(geo);
+}
+
+/**
+ * Sculpts a cambered translucent membranous hindwing with rounded distal tip and pleated anal fold.
+ */
+function sculptGoshaInnerWingGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(0.4, 1.14, 8, 12);
+  geo.rotateX(Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const t = Math.max(0, Math.min(1, (0.57 - z) / 1.14)); // 0 at wing root (+z), 1 at caudal wingtip (-z)
+    const widthProfile = Math.sin(Math.pow(t, 0.72) * Math.PI) * (1.06 - t * 0.14);
+    const camberY = Math.sin(t * Math.PI) * 0.045 - Math.abs(x) * 0.09;
+    const sweepX = side * t * t * 0.09;
+    pos.setXYZ(i, x * (0.35 + widthProfile * 0.72) + sweepX, camberY, z);
+  }
+  return prepareOrganicGeo(geo);
+}
+
+/**
+ * Builds an articulated 2-segment chelate pedipalp for Dust Mite Semyon.
+ */
+function sculptSemyonPedipalpGeo(): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.015, -0.022, 0.045),
+    new THREE.Vector3(0.008, -0.045, 0.095),
+  ]);
+  const shaft = toGeoMergePart(new THREE.TubeGeometry(curve, 7, 0.014, 6, false));
+  const clawA = toGeoMergePart(new THREE.ConeGeometry(0.011, 0.048, 5));
+  clawA.rotateX(Math.PI * 0.52);
+  clawA.rotateY(0.24);
+  clawA.translate(0.016, -0.048, 0.116);
+  const clawB = toGeoMergePart(new THREE.ConeGeometry(0.009, 0.042, 5));
+  clawB.rotateX(Math.PI * 0.48);
+  clawB.rotateY(-0.22);
+  clawB.translate(-0.002, -0.052, 0.114);
+  return prepareOrganicGeo(mergeNormalizedParts([shaft, clawA, clawB]));
+}
+
+/**
+ * Builds a feathered plumose dorsal bristle (curved shaft + fine sensory lateral barbules).
+ */
+function sculptSemyonPlumoseBristleGeo(): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.28, 0),
+    new THREE.Vector3(0.018, 0.0, 0.012),
+    new THREE.Vector3(-0.014, 0.28, -0.018),
+  ]);
+  const parts: THREE.BufferGeometry[] = [
+    toGeoMergePart(new THREE.TubeGeometry(curve, 10, 0.011, 6, false)),
+  ];
+  const barbProto = new THREE.ConeGeometry(0.0055, 0.068, 4);
+  for (let b = 0; b < 6; b++) {
+    const t = -0.1 + b * 0.068;
+    const side = b % 2 === 0 ? -1 : 1;
+    const barb = toGeoMergePart(barbProto, false);
+    barb.rotateZ(side * -0.92);
+    barb.rotateX(0.25);
+    barb.translate(side * 0.024, t, 0);
+    parts.push(barb);
+  }
+  barbProto.dispose();
+  return prepareOrganicGeo(mergeNormalizedParts(parts));
 }
 
 /**
@@ -411,17 +548,19 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     opacity: 0.68,
   });
   const lipidGlobules: THREE.Mesh[] = [];
-  [
+  const lipidCoords: readonly (readonly [number, number, number])[] = [
     [-0.14, 0.48, 0.14],
     [0.15, 0.5, -0.05],
     [-0.12, 0.46, -0.32],
     [0.13, 0.49, -0.46],
-  ].forEach(([lx, ly, lz]) => {
+  ];
+  for (let i = 0; i < lipidCoords.length; i++) {
+    const [lx, ly, lz] = lipidCoords[i];
     const g = new THREE.Mesh(lipidGeo, lipidMat);
     g.position.set(lx, ly, lz);
     bodyGroup.add(g);
     lipidGlobules.push(g);
-  });
+  }
 
   const bulbGeo = new THREE.SphereGeometry(0.12, 14, 10);
   const pharyngealBulb = new THREE.Mesh(
@@ -447,7 +586,8 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   const shieldLipGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.96, 0.075, 10, 32));
   const carinaStudGeo = prepareOrganicGeo(new THREE.OctahedronGeometry(0.036, 0));
   const tergitePivots: { grp: THREE.Group; baseY: number; baseTilt: number }[] = [];
-  tergiteSpecs.forEach((t, tIdx) => {
+  for (let tIdx = 0; tIdx < tergiteSpecs.length; tIdx++) {
+    const t = tergiteSpecs[tIdx];
     const plateGrp = new THREE.Group();
     plateGrp.position.set(0, t.y, t.z);
     plateGrp.rotation.x = t.tilt;
@@ -482,9 +622,11 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
 
     bodyGroup.add(plateGrp);
     tergitePivots.push({ grp: plateGrp, baseY: t.y, baseTilt: t.tilt });
-  });
+  }
 
-  // Clinging micro-dew beads sparkling along dorsal armor plates (sculpted Lathe drop + meniscus collar)
+  const mergeDummy = new THREE.Object3D();
+
+  // Clinging micro-dew beads sparkling along dorsal armor plates (merged into 1 draw call)
   const dewDropDome = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.0, 0.0),
@@ -516,32 +658,45 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     [-0.08, 0.84, -0.58, 0.85],
     [0.26, 0.82, -0.26, 0.78],
   ];
+  const dewParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < dewPositions.length; i++) {
     const [dx, dy, dz, sc] = dewPositions[i];
-    const dew = new THREE.Mesh(dewBeadGeo, cuticleDewMat);
-    dew.position.set(dx, dy, dz);
-    dew.scale.set(sc, sc * 0.85, sc);
-    bodyGroup.add(dew);
+    const part = toGeoMergePart(dewBeadGeo, false);
+    mergeDummy.position.set(dx, dy, dz);
+    mergeDummy.rotation.set(0, 0, 0);
+    mergeDummy.scale.set(sc, sc * 0.85, sc);
+    mergeDummy.updateMatrix();
+    part.applyMatrix4(mergeDummy.matrix);
+    dewParts.push(part);
   }
+  dewBeadGeo.dispose();
+  const mergedDewMesh = new THREE.Mesh(mergeNormalizedParts(dewParts), cuticleDewMat);
+  mergedDewMesh.matrixAutoUpdate = false;
+  mergedDewMesh.updateMatrix();
+  bodyGroup.add(mergedDewMesh);
 
-  // 1B-2) Paired Lateral Epimeral Flank Armor Flaps + Deployable Glide Wing-Membranes
+  // 1B-2) Paired Lateral Epimeral Flank Armor Flaps + Pauldrons + Tubercles (merged into 1 carapace draw call)
+  const staticCarapaceParts: THREE.BufferGeometry[] = [];
   const flankFlapGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.17, 14, 10, 0, Math.PI));
-  [
+  const flankFlapSpecs = [
     { z: 0.44, y: 0.45, sx: 0.55, sy: 0.82, sz: 1.15 },
     { z: 0.06, y: 0.47, sx: 0.62, sy: 0.92, sz: 1.24 },
     { z: -0.34, y: 0.45, sx: 0.58, sy: 0.86, sz: 1.18 },
     { z: -0.70, y: 0.40, sx: 0.46, sy: 0.74, sz: 1.02 },
-  ].forEach((fl) => {
-    [-1, 1].forEach((side) => {
-      const flap = new THREE.Mesh(flankFlapGeo, carapaceMat);
-      flap.position.set(side * 0.44, fl.y, fl.z);
-      flap.rotation.set(0, side > 0 ? Math.PI / 2 : -Math.PI / 2, side * -0.18);
-      flap.scale.set(fl.sz, fl.sy, fl.sx);
-      flap.castShadow = true;
-      flap.receiveShadow = true;
-      bodyGroup.add(flap);
-    });
-  });
+  ];
+  for (let i = 0; i < flankFlapSpecs.length; i++) {
+    const fl = flankFlapSpecs[i];
+    for (let side = -1; side <= 1; side += 2) {
+      const part = toGeoMergePart(flankFlapGeo, false);
+      mergeDummy.position.set(side * 0.44, fl.y, fl.z);
+      mergeDummy.rotation.set(0, side > 0 ? Math.PI / 2 : -Math.PI / 2, side * -0.18);
+      mergeDummy.scale.set(fl.sz, fl.sy, fl.sx);
+      mergeDummy.updateMatrix();
+      part.applyMatrix4(mergeDummy.matrix);
+      staticCarapaceParts.push(part);
+    }
+  }
+  flankFlapGeo.dispose();
 
   const glideMembraneMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0x99f6e4),
@@ -570,13 +725,14 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   wingRibGeo.rotateZ(Math.PI / 2);
   const pauldronGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.18, 0.048, 8, 20, Math.PI * 1.15));
   const glideWingPivots: { grp: THREE.Group; side: -1 | 1 }[] = [];
-  [-1, 1].forEach((side) => {
-    const pauldron = new THREE.Mesh(pauldronGeo, carapaceMat);
-    pauldron.position.set(side * 0.44, 0.56, 0.36);
-    pauldron.rotation.set(0.35, side * -0.45, side * 0.68);
-    pauldron.castShadow = true;
-    pauldron.receiveShadow = true;
-    bodyGroup.add(pauldron);
+  for (let side = -1; side <= 1; side += 2) {
+    const pauldronPart = toGeoMergePart(pauldronGeo, false);
+    mergeDummy.position.set(side * 0.44, 0.56, 0.36);
+    mergeDummy.rotation.set(0.35, side * -0.45, side * 0.68);
+    mergeDummy.scale.set(1, 1, 1);
+    mergeDummy.updateMatrix();
+    pauldronPart.applyMatrix4(mergeDummy.matrix);
+    staticCarapaceParts.push(pauldronPart);
 
     const wingPivot = new THREE.Group();
     wingPivot.position.set(side * 0.46, 0.62, -0.02);
@@ -594,27 +750,33 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     wingPivot.visible = false;
     bodyGroup.add(wingPivot);
     glideWingPivots.push({ grp: wingPivot, side: side as -1 | 1 });
-  });
+  }
+  pauldronGeo.dispose();
 
-  // 1C) 4 Double-Pleated Inter-Segmental Accordion Bellows Rings + Ventral Sternite Pads
+  // 1C) 4 Double-Pleated Inter-Segmental Accordion Bellows Rings + Ventral Sternite Pads (merged into 1 foldMat draw call)
+  const staticFoldParts: THREE.BufferGeometry[] = [];
   const bellowsGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.45, 0.056, 12, 32));
-  [
+  const bellowsSpecs = [
     { z: 0.43, sx: 0.98, sy: 0.78 },
     { z: 0.11, sx: 1.08, sy: 0.84 },
     { z: -0.21, sx: 1.07, sy: 0.83 },
     { z: -0.52, sx: 0.94, sy: 0.77 },
-  ].forEach((b) => {
-    const bellows = new THREE.Mesh(bellowsGeo, foldMat);
-    bellows.position.set(0, 0.46, b.z);
-    bellows.scale.set(b.sx, b.sy, 0.88);
-    bellows.castShadow = true;
-    bellows.receiveShadow = true;
-    bodyGroup.add(bellows);
-  });
+  ];
+  for (let i = 0; i < bellowsSpecs.length; i++) {
+    const b = bellowsSpecs[i];
+    const part = toGeoMergePart(bellowsGeo, false);
+    mergeDummy.position.set(0, 0.46, b.z);
+    mergeDummy.rotation.set(0, 0, 0);
+    mergeDummy.scale.set(b.sx, b.sy, 0.88);
+    mergeDummy.updateMatrix();
+    part.applyMatrix4(mergeDummy.matrix);
+    staticFoldParts.push(part);
+  }
+  bellowsGeo.dispose();
 
   // Dorsal tactile chitinous tubercles & tapered micro-bristles (sensory setae)
   const tubercleGeo = new THREE.SphereGeometry(0.034, 10, 8);
-  [
+  const tubercleCoords: readonly (readonly [number, number, number])[] = [
     [-0.24, 0.88, 0.28],
     [0.24, 0.88, 0.28],
     [-0.27, 0.90, -0.06],
@@ -623,13 +785,28 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     [0.23, 0.86, -0.37],
     [-0.16, 0.77, -0.66],
     [0.16, 0.77, -0.66],
-  ].forEach(([tx, ty, tz]) => {
-    const tub = new THREE.Mesh(tubercleGeo, carapaceMat);
-    tub.position.set(tx, ty, tz);
-    tub.scale.set(1.2, 0.65, 1.2);
-    tub.receiveShadow = true;
-    bodyGroup.add(tub);
-  });
+  ];
+  for (let i = 0; i < tubercleCoords.length; i++) {
+    const [tx, ty, tz] = tubercleCoords[i];
+    const part = toGeoMergePart(tubercleGeo, false);
+    mergeDummy.position.set(tx, ty, tz);
+    mergeDummy.rotation.set(0, 0, 0);
+    mergeDummy.scale.set(1.2, 0.65, 1.2);
+    mergeDummy.updateMatrix();
+    part.applyMatrix4(mergeDummy.matrix);
+    staticCarapaceParts.push(part);
+  }
+  tubercleGeo.dispose();
+
+  const mergedStaticCarapace = new THREE.Mesh(
+    mergeNormalizedParts(staticCarapaceParts),
+    carapaceMat
+  );
+  mergedStaticCarapace.castShadow = true;
+  mergedStaticCarapace.receiveShadow = true;
+  mergedStaticCarapace.matrixAutoUpdate = false;
+  mergedStaticCarapace.updateMatrix();
+  bodyGroup.add(mergedStaticCarapace);
 
   const dorsalSetae: THREE.Mesh[] = [];
   const setaCurve = new THREE.CatmullRomCurve3([
@@ -638,31 +815,78 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     new THREE.Vector3(0.038, 0.135, -0.095),
   ]);
   const setaGeo = prepareOrganicGeo(new THREE.TubeGeometry(setaCurve, 7, 0.0085, 5, false));
-  [
+  const setaSpecs = [
     { x: -0.28, y: 0.78, z: 0.42, side: -1 },
     { x: 0.28, y: 0.78, z: 0.42, side: 1 },
     { x: -0.35, y: 0.76, z: -0.18, side: -1 },
     { x: 0.35, y: 0.76, z: -0.18, side: 1 },
     { x: -0.22, y: 0.66, z: -0.76, side: -1 },
     { x: 0.22, y: 0.66, z: -0.76, side: 1 },
-  ].forEach((s) => {
+  ];
+  for (let i = 0; i < setaSpecs.length; i++) {
+    const s = setaSpecs[i];
     const seta = new THREE.Mesh(setaGeo, setaMat);
     seta.position.set(s.x, s.y, s.z);
     if (s.side < 0) seta.scale.x = -1;
     bodyGroup.add(seta);
     dorsalSetae.push(seta);
-  });
+  }
+
+  // Dense cuticle tactile micro-bristles (sensory setae) along tergite rims, flanks & collar (1 InstancedMesh draw call)
+  const microBristleProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.009, 0.006),
+    new THREE.Vector2(0.0065, 0.042),
+    new THREE.Vector2(0.003, 0.086),
+    new THREE.Vector2(0.0, 0.105),
+  ];
+  const microBristleGeo = prepareOrganicGeo(new THREE.LatheGeometry(microBristleProfile, 6));
+  const microBristleCount = 56;
+  const microBristleMesh = new THREE.InstancedMesh(microBristleGeo, setaMat, microBristleCount);
+  microBristleMesh.castShadow = false;
+  let bIdx = 0;
+  const bRingZ = [0.34, 0.18, 0.02, -0.14, -0.30, -0.46, -0.62];
+  for (let r = 0; r < bRingZ.length; r++) {
+    const bz = bRingZ[r];
+    const rowWidth = 0.44 - Math.abs(bz + 0.12) * 0.24;
+    for (let s = 0; s < 8 && bIdx < microBristleCount; s++) {
+      const side = s % 2 === 0 ? -1 : 1;
+      const tier = Math.floor(s / 2); // 0=upper dorsal flank, 1=mid lateral rim, 2=lower epimeral edge, 3=near collar
+      const angOff = tier * 0.34 + 0.28;
+      const bx = side * (rowWidth * Math.sin(angOff + 0.45));
+      const by = 0.64 + Math.cos(angOff) * 0.24 - tier * 0.05;
+      mergeDummy.position.set(bx, by, bz + (tier % 2 === 0 ? 0.04 : -0.04));
+      mergeDummy.rotation.set(-0.36 - tier * 0.08, side * 0.22, -side * (0.48 + tier * 0.24));
+      const bScale = 0.72 + ((r * 3 + s) % 5) * 0.09;
+      mergeDummy.scale.set(bScale, bScale * (1.05 - tier * 0.08), bScale);
+      mergeDummy.updateMatrix();
+      microBristleMesh.setMatrixAt(bIdx++, mergeDummy.matrix);
+    }
+  }
+  microBristleMesh.instanceMatrix.needsUpdate = true;
+  microBristleMesh.computeBoundingSphere();
+  bodyGroup.add(microBristleMesh);
 
   const sterniteGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.27, 14, 10));
-  [0.26, -0.06, -0.38, -0.65].forEach((sz, idx) => {
-    const stern = new THREE.Mesh(sterniteGeo, foldMat);
-    stern.position.set(0, 0.16, sz);
+  const sterniteZ = [0.26, -0.06, -0.38, -0.65];
+  for (let idx = 0; idx < sterniteZ.length; idx++) {
+    const part = toGeoMergePart(sterniteGeo, false);
     const sc = idx === 3 ? 0.85 : 1.0;
-    stern.scale.set(1.16 * sc, 0.32, 0.76 * sc);
-    stern.castShadow = true;
-    stern.receiveShadow = true;
-    bodyGroup.add(stern);
-  });
+    mergeDummy.position.set(0, 0.16, sterniteZ[idx]);
+    mergeDummy.rotation.set(0, 0, 0);
+    mergeDummy.scale.set(1.16 * sc, 0.32, 0.76 * sc);
+    mergeDummy.updateMatrix();
+    part.applyMatrix4(mergeDummy.matrix);
+    staticFoldParts.push(part);
+  }
+  sterniteGeo.dispose();
+
+  const mergedStaticFold = new THREE.Mesh(mergeNormalizedParts(staticFoldParts), foldMat);
+  mergedStaticFold.castShadow = true;
+  mergedStaticFold.receiveShadow = true;
+  mergedStaticFold.matrixAutoUpdate = false;
+  mergedStaticFold.updateMatrix();
+  bodyGroup.add(mergedStaticFold);
 
   // 1D) Articulated Cervical Neck & Head Group (Neck collar, Cephalic shield, palps, turning head look, eyelids, proboscis & cirri)
   const neckPivot = new THREE.Group();
@@ -750,14 +974,16 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   const styletGeo = new THREE.ConeGeometry(0.016, 0.115, 7);
   styletGeo.rotateX(Math.PI / 2);
   const styletMeshes: THREE.Mesh[] = [];
-  [-0.028, 0.028].forEach((sx) => {
+  const styletOffsets = [-0.028, 0.028];
+  for (let i = 0; i < styletOffsets.length; i++) {
+    const sx = styletOffsets[i];
     const st = new THREE.Mesh(styletGeo, mats.brushedMetalMat);
     st.position.set(sx, 0, 0.255);
     st.rotation.y = sx < 0 ? 0.12 : -0.12;
     st.castShadow = true;
     proboscisGroup.add(st);
     styletMeshes.push(st);
-  });
+  }
 
   const styletCollar = new THREE.Mesh(
     prepareOrganicGeo(new THREE.TorusGeometry(0.056, 0.015, 8, 18)),
@@ -792,7 +1018,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   ]);
   const palpGeo = prepareOrganicGeo(new THREE.TubeGeometry(palpCurve, 8, 0.013, 6, false));
   const palpTipGeo = new THREE.SphereGeometry(0.017, 7, 6);
-  [-1, 1].forEach((side) => {
+  for (let side = -1; side <= 1; side += 2) {
     const pPivot = new THREE.Group();
     pPivot.position.set(side * 0.15, -0.09, 0.34);
     const palpMesh = new THREE.Mesh(palpGeo, skinMat);
@@ -802,7 +1028,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     pPivot.add(palpMesh, palpTip);
     headGroup.add(pPivot);
     palpPivots.push({ pivot: pPivot, side: side as -1 | 1 });
-  });
+  }
 
   // Paired cephalic sensory cirri + clavae feelers
   const cirri: THREE.Mesh[] = [];
@@ -814,7 +1040,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   ]);
   const cirrusGeo = prepareOrganicGeo(new THREE.TubeGeometry(cirrusCurve, 10, 0.015, 6, false));
   const clavaGeo = new THREE.SphereGeometry(0.022, 8, 8);
-  [-1, 1].forEach((side) => {
+  for (let side = -1; side <= 1; side += 2) {
     const cirrus = new THREE.Mesh(cirrusGeo, skinMat);
     cirrus.position.set(side * 0.34, -0.01, 0.23);
     if (side < 0) cirrus.scale.x = -1;
@@ -824,7 +1050,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     cirrus.add(clava);
     headGroup.add(cirrus);
     cirri.push(cirrus);
-  });
+  }
 
   // Caudal counterweight clasper shield for aquatic balance & agile leaps (sculpted keel plate + beveled lip + clasp lobes)
   const caudalPivot = new THREE.Group();
@@ -895,6 +1121,21 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   const browRidgeGeo = prepareOrganicGeo(new THREE.CapsuleGeometry(0.032, 0.14, 6, 10));
   const cheekLobeGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.125, 12, 10));
   const tearMeniscusGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.118, 0.011, 8, 22, Math.PI));
+  const corneaLensDomeGeo = new THREE.SphereGeometry(0.12, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.42);
+  corneaLensDomeGeo.rotateX(Math.PI / 2);
+  const corneaLensMat = new THREE.MeshPhysicalMaterial({
+    color: 0xeef9ff,
+    roughness: 0.01,
+    metalness: 0.0,
+    ior: 1.48,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.01,
+    transmission: mats.isSoftwareGl ? 0 : 0.74,
+    thickness: 0.16,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+  });
   const eyelids: THREE.Mesh[] = [];
   const browPivots: { mesh: THREE.Mesh; side: -1 | 1; baseY: number }[] = [];
   const cheekMeshes: THREE.Mesh[] = [];
@@ -951,6 +1192,10 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     eye.add(pupil);
     pupilMeshes.push(pupil);
 
+    const corneaLens = new THREE.Mesh(corneaLensDomeGeo, corneaLensMat);
+    corneaLens.position.set(side * 0.008, 0.004, 0.016);
+    eye.add(corneaLens);
+
     const glintMain = new THREE.Mesh(glintGeo, glintMat);
     glintMain.position.set(-0.034, 0.044, 0.098);
     eye.add(glintMain);
@@ -994,6 +1239,13 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   const kneeRingGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.10, 0.026, 8, 16));
   const tibiaGeo = prepareOrganicGeo(new THREE.CapsuleGeometry(0.088, 0.13, 10, 14));
   const footPadGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.096, 14, 10));
+  const tendonBridgeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.0, -0.01, -0.01),
+    new THREE.Vector3(0.048, -0.062, 0.0),
+    new THREE.Vector3(0.068, -0.105, 0.012),
+  ]);
+  const tendonBridgeGeo = prepareOrganicGeo(new THREE.TubeGeometry(tendonBridgeCurve, 8, 0.022, 6, false));
+  const tarsalShieldGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.084, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.5));
 
   const clawCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
@@ -1026,7 +1278,8 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     { x: 0.36, z: -0.80, side: 1 },
   ];
 
-  legCoords.forEach((lc, idx) => {
+  for (let idx = 0; idx < legCoords.length; idx++) {
+    const lc = legCoords[idx];
     const isRear = idx >= 6;
     const legPivot = new THREE.Group();
     legPivot.position.set(lc.x, 0.32, lc.z);
@@ -1057,6 +1310,11 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     femur.receiveShadow = true;
     femurPivot.add(femur);
 
+    const tendon = new THREE.Mesh(tendonBridgeGeo, foldMat);
+    if (lc.side < 0) tendon.scale.x = -1;
+    tendon.castShadow = true;
+    femurPivot.add(tendon);
+
     const tibiaPivot = new THREE.Group();
     tibiaPivot.position.set(lc.side * 0.07, -0.105, isRear ? -0.01 : 0.01);
     femurPivot.add(tibiaPivot);
@@ -1084,6 +1342,12 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     foot.receiveShadow = true;
     footPivot.add(foot);
 
+    const tarsalShield = new THREE.Mesh(tarsalShieldGeo, carapaceMat);
+    tarsalShield.position.set(0, 0.026, isRear ? -0.01 : 0.015);
+    tarsalShield.scale.set(1.12, 0.68, 1.18);
+    tarsalShield.castShadow = true;
+    footPivot.add(tarsalShield);
+
     let slashRibbon: THREE.Mesh | undefined;
     if (idx < 2) {
       slashRibbon = new THREE.Mesh(slashRibbonGeo, slashRibbonMat);
@@ -1094,7 +1358,9 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     }
 
     const clawPivots: { grp: THREE.Group; distalGrp: THREE.Group; fanSign: number; baseYaw: number }[] = [];
-    [-1.5, -0.5, 0.5, 1.5].forEach((cOff) => {
+    const clawOffsets = [-1.5, -0.5, 0.5, 1.5];
+    for (let c = 0; c < clawOffsets.length; c++) {
+      const cOff = clawOffsets[c];
       const clawGrp = new THREE.Group();
       const baseYaw = cOff * 0.24 + (isRear ? Math.PI : 0);
       clawGrp.position.set(cOff * 0.035, -0.005, isRear ? 0.005 : 0.012);
@@ -1124,7 +1390,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
 
       footPivot.add(clawGrp);
       clawPivots.push({ grp: clawGrp, distalGrp, fanSign: cOff / 1.5, baseYaw });
-    });
+    }
 
     bodyGroup.add(legPivot);
     legs.push(legPivot);
@@ -1138,30 +1404,40 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       clawPivots,
       slashRibbon,
     });
-  });
+  }
 
   // 1G) Sculpted Dorsal Patterns (Snail Umo cosmetics + 6/6 Relic Master Mother-of-Pearl)
   const patternGroup = new THREE.Group();
   bodyGroup.add(patternGroup);
   const patternDotGeo = new THREE.SphereGeometry(0.085, 14, 10);
+  let activePattern: DorsalPattern | null = null;
+  let activePatternGeo: THREE.BufferGeometry | null = null;
 
   const setPattern = (pattern: DorsalPattern) => {
+    if (pattern === activePattern) return;
+    activePattern = pattern;
+
     const disposedMats = new Set<THREE.Material>();
     while (patternGroup.children.length > 0) {
       const child = patternGroup.children.pop()!;
       if (child instanceof THREE.Mesh) {
         if (Array.isArray(child.material)) {
-          child.material.forEach((m) => {
+          for (let i = 0; i < child.material.length; i++) {
+            const m = child.material[i];
             if (!disposedMats.has(m)) {
               disposedMats.add(m);
               m.dispose();
             }
-          });
+          }
         } else if (child.material && !disposedMats.has(child.material)) {
           disposedMats.add(child.material);
           child.material.dispose();
         }
       }
+    }
+    if (activePatternGeo) {
+      activePatternGeo.dispose();
+      activePatternGeo = null;
     }
     if (pattern === 'none') return;
 
@@ -1179,58 +1455,18 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
         iridescenceThicknessMinimum: 180,
         iridescenceThicknessMaximum: 560,
         normalMap: mats.cuticleNormal,
-        normalScale: new THREE.Vector2(0.35, 0.35),
+        normalScale: MOTHER_OF_PEARL_NORMAL_SCALE,
       });
     } else {
-      const colorMap: Record<Exclude<DorsalPattern, 'none' | 'mother_of_pearl'>, number> = {
-        moss_stripes: 0x4ade80,
-        dew_spots: 0x38bdf8,
-        golden_amber: 0xf59e0b,
-        starlight: 0xc084fc,
-        chaotic_era: 0xffc04d,
-        mycelium_glow: 0x2dd4bf,
-        sky_prism: 0x60a5fa,
-        frost_crystal: 0xbae6fd,
-        solar_astrolabe: 0xfacc15,
-      };
+      const spec = DORSAL_PATTERN_SPECS[pattern];
       pMat = new THREE.MeshPhysicalMaterial({
-        color: colorMap[pattern],
-        emissive:
-          pattern === 'starlight'
-            ? 0x7e22ce
-            : pattern === 'dew_spots'
-              ? 0x0369a1
-              : pattern === 'chaotic_era'
-                ? 0xd97706
-                : pattern === 'mycelium_glow'
-                  ? 0x0f766e
-                  : pattern === 'sky_prism'
-                    ? 0x2563eb
-                    : pattern === 'frost_crystal'
-                      ? 0x38bdf8
-                      : pattern === 'solar_astrolabe'
-                        ? 0xca8a04
-                        : 0x000000,
-        emissiveIntensity:
-          pattern === 'starlight' || pattern === 'mycelium_glow' || pattern === 'solar_astrolabe'
-            ? 0.85
-            : pattern === 'chaotic_era' || pattern === 'sky_prism'
-              ? 0.58
-              : pattern === 'dew_spots' || pattern === 'frost_crystal'
-                ? 0.38
-                : 0,
-        roughness: pattern === 'dew_spots' || pattern === 'frost_crystal' ? 0.14 : pattern === 'chaotic_era' || pattern === 'solar_astrolabe' ? 0.22 : 0.32,
-        clearcoat:
-          pattern === 'dew_spots' ||
-          pattern === 'golden_amber' ||
-          pattern === 'chaotic_era' ||
-          pattern === 'sky_prism' ||
-          pattern === 'frost_crystal' ||
-          pattern === 'solar_astrolabe'
-            ? 0.9
-            : 0.38,
+        color: spec.color,
+        emissive: spec.emissive,
+        emissiveIntensity: spec.emissiveIntensity,
+        roughness: spec.roughness,
+        clearcoat: spec.clearcoat,
         normalMap: mats.cuticleNormal,
-        normalScale: new THREE.Vector2(0.3, 0.3),
+        normalScale: PATTERN_NORMAL_SCALE,
       });
     }
 
@@ -1239,35 +1475,27 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       pattern === 'mother_of_pearl' ||
       pattern === 'chaotic_era' ||
       pattern === 'solar_astrolabe';
-    const positions = isBandPattern
-      ? [
-          [0, 0.99, 0.26],
-          [0, 1.02, -0.06],
-          [0, 0.96, -0.37],
-        ]
-      : [
-          [-0.19, 0.94, 0.26],
-          [0.19, 0.94, 0.26],
-          [-0.22, 0.96, -0.06],
-          [0.22, 0.96, -0.06],
-          [0, 0.87, -0.42],
-        ];
-    positions.forEach(([x, y, z]) => {
-      const m = new THREE.Mesh(patternDotGeo, pMat);
-      m.position.set(x, y, z);
-      m.scale.set(
-        pattern === 'moss_stripes'
-          ? 2.8
-          : pattern === 'mother_of_pearl' || pattern === 'solar_astrolabe'
-            ? 3.2
-            : 1.05,
-        0.34,
-        pattern === 'mother_of_pearl' || pattern === 'solar_astrolabe' ? 1.45 : 0.85
-      );
-      m.castShadow = true;
-      m.receiveShadow = true;
-      patternGroup.add(m);
-    });
+    const positions = isBandPattern ? BAND_PATTERN_POSITIONS : SPOT_PATTERN_POSITIONS;
+    const sx =
+      pattern === 'moss_stripes'
+        ? 2.8
+        : pattern === 'mother_of_pearl' || pattern === 'solar_astrolabe'
+          ? 3.2
+          : 1.05;
+    const sz = pattern === 'mother_of_pearl' || pattern === 'solar_astrolabe' ? 1.45 : 0.85;
+    const dotParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < positions.length; i++) {
+      const [x, y, z] = positions[i];
+      const part = toGeoMergePart(patternDotGeo, false);
+      part.scale(sx, 0.34, sz);
+      part.translate(x, y, z);
+      dotParts.push(part);
+    }
+    activePatternGeo = mergeNormalizedParts(dotParts);
+    const mergedPatternMesh = new THREE.Mesh(activePatternGeo, pMat);
+    mergedPatternMesh.castShadow = true;
+    mergedPatternMesh.receiveShadow = true;
+    patternGroup.add(mergedPatternMesh);
   };
 
   // 1H) Woven Moss-Silk Verlet Cape draped smoothly from anterior tergite collar
@@ -1340,7 +1568,9 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     emissiveIntensity: 1.15,
     roughness: 0.16,
   });
-  [-0.24, 0.02, 0.25].forEach((z) => {
+  const tunRingZ = [-0.24, 0.02, 0.25];
+  for (let i = 0; i < tunRingZ.length; i++) {
+    const z = tunRingZ[i];
     const r = new THREE.Mesh(tunRingGeo, foldMat);
     r.position.set(0, 0.48, z);
     r.scale.set(1.0, 0.9, 1.0);
@@ -1350,33 +1580,37 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     seam.position.set(0, 0.48, z);
     seam.scale.set(0.98, 0.88, 1.0);
     tunGroup.add(r, seam);
-  });
+  }
 
   // Sculpted dorsal chitin crest studs along barrel spine
   const tunSpineStudGeo = prepareOrganicGeo(new THREE.OctahedronGeometry(0.052, 0));
-  [-0.32, -0.08, 0.14, 0.34].forEach((sz, sIdx) => {
+  const tunStudZ = [-0.32, -0.08, 0.14, 0.34];
+  for (let sIdx = 0; sIdx < tunStudZ.length; sIdx++) {
+    const sz = tunStudZ[sIdx];
     const stud = new THREE.Mesh(tunSpineStudGeo, clawTipMat);
     stud.scale.set(0.75, 0.55, 1.45);
     stud.position.set(0, sIdx === 0 || sIdx === 3 ? 0.91 : 0.965, sz);
     tunGroup.add(stud);
-  });
+  }
 
   // Anterior & posterior rosette sphincter puckers + glowing cryptobiosis anabiosis seals
   const sealGeo = prepareOrganicGeo(new THREE.TorusGeometry(0.135, 0.032, 8, 18));
   const sealEmberGeo = new THREE.SphereGeometry(0.072, 10, 8);
-  [-0.60, 0.60].forEach((sz) => {
+  const sealZ = [-0.60, 0.60];
+  for (let i = 0; i < sealZ.length; i++) {
+    const sz = sealZ[i];
     const seal = new THREE.Mesh(sealGeo, foldMat);
     seal.position.set(0, 0.48, sz);
     const ember = new THREE.Mesh(sealEmberGeo, tunEmberMat);
     ember.position.set(0, 0.48, sz * 1.01);
     ember.scale.set(1, 1, 0.45);
     tunGroup.add(seal, ember);
-  });
+  }
 
   const tunBuds: THREE.Mesh[] = [];
   const tunBudGeo = new THREE.SphereGeometry(0.068, 10, 8);
   const tunLatchGeo = prepareOrganicGeo(new THREE.CylinderGeometry(0.028, 0.036, 0.04, 6));
-  [
+  const tunBudCoords: readonly (readonly [number, number, number])[] = [
     [-0.34, 0.22, 0.28],
     [0.34, 0.22, 0.28],
     [-0.38, 0.22, 0.04],
@@ -1385,7 +1619,9 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     [0.34, 0.22, -0.22],
     [-0.22, 0.22, -0.44],
     [0.22, 0.22, -0.44],
-  ].forEach(([bx, by, bz]) => {
+  ];
+  for (let i = 0; i < tunBudCoords.length; i++) {
+    const [bx, by, bz] = tunBudCoords[i];
     const bud = new THREE.Mesh(tunBudGeo, clawMat);
     bud.position.set(bx, by, bz);
     bud.castShadow = true;
@@ -1393,7 +1629,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     latch.position.set(bx * 0.96, by + 0.045, bz);
     tunGroup.add(bud, latch);
     tunBuds.push(bud);
-  });
+  }
 
   // --- 3. BUBBLE THE ROTIFER (NG+ Playable Character, 6-fluted crystal lorica + internal trophi + hubcap corona wheels) ---
   const bubbleGroup = new THREE.Group();
@@ -1506,7 +1742,8 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     clearcoat: 1.0,
   });
   const bubbleLids: THREE.Mesh[] = [];
-  [-0.11, 0.11].forEach((ex) => {
+  for (let side = -1; side <= 1; side += 2) {
+    const ex = side * 0.11;
     const bEye = new THREE.Mesh(bubbleEyeGeo, bubbleEyeMat);
     bEye.position.set(ex, 0.64, 0.56);
     const bLid = new THREE.Mesh(bubbleLidGeo, rotiferMat);
@@ -1514,7 +1751,7 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     bLid.rotation.x = -1.1;
     bubbleGroup.add(bEye, bLid);
     bubbleLids.push(bLid);
-  });
+  }
 
   // Articulated caudal pedalium foot & twin forked toes
   const bubblePedalPivot = new THREE.Group();
@@ -1527,12 +1764,13 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
   pedalSeg.position.set(0, -0.06, -0.10);
   bubblePedalPivot.add(pedalSeg);
   const toeGeo = new THREE.ConeGeometry(0.025, 0.14, 7);
-  [-0.045, 0.045].forEach((tx) => {
+  for (let side = -1; side <= 1; side += 2) {
+    const tx = side * 0.045;
     const toe = new THREE.Mesh(toeGeo, ciliaMat);
     toe.position.set(tx, -0.24, -0.24);
     toe.rotation.x = -Math.PI * 0.72;
     bubblePedalPivot.add(toe);
-  });
+  }
 
   // --- 4. HYDRO-JELLY CRYPTOBIOSIS AURA (Sculpted Membrane + Caustic Equator Ring + Counter-Orbiting Spores) ---
   const jellyGeo = new THREE.SphereGeometry(1.08, 28, 20);
@@ -1612,11 +1850,13 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     isSwimming: false,
     isJelly: false,
     turnRate: 0,
+    nearFood: false,
     nearInteractable: false,
     actionGesture: 'none',
     actionProgress: 0,
     glideHolding: false,
     comboStep: 0,
+    legsCount: 8,
   };
   const faceParamsScratch: Parameters<typeof computeTikhonFaceExpression>[0] = {
     time: 0,
@@ -1696,8 +1936,12 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
     carapaceMat.emissiveIntensity = 0.13 + actionFlash * 1.15;
     carapaceMat.clearcoat = 0.72 + wetness * 0.28;
 
-    const invXZ = 1 / Math.sqrt(Math.max(0.5, squashY));
-    root.scale.set(invXZ, squashY, invXZ);
+    if (squashY === 1) {
+      root.scale.set(1, 1, 1);
+    } else {
+      const invXZ = 1 / Math.sqrt(Math.max(0.5, squashY));
+      root.scale.set(invXZ, squashY, invXZ);
+    }
     const contactShadowMat = contactShadow.material as THREE.MeshBasicMaterial;
     contactShadow.scale.setScalar((1 + justLandedIntensity * 0.22 - (isGrounded ? 0 : 0.14)) * 1.42);
     contactShadowMat.opacity = isGrounded ? 0.72 + justLandedIntensity * 0.12 : 0.44;
@@ -1742,11 +1986,13 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       gaitParamsScratch.isSwimming = isSwimming;
       gaitParamsScratch.isJelly = isJelly;
       gaitParamsScratch.turnRate = turnRate;
+      gaitParamsScratch.nearFood = nearFood;
       gaitParamsScratch.nearInteractable = nearInteractable;
       gaitParamsScratch.actionGesture = actionGesture;
       gaitParamsScratch.actionProgress = actionProgress;
       gaitParamsScratch.glideHolding = glideHolding;
       gaitParamsScratch.comboStep = comboStep;
+      gaitParamsScratch.legsCount = legsCount;
       const gait = computeTikhonGaitAndPose(gaitParamsScratch, gaitScratch);
 
       faceParamsScratch.time = time;
@@ -1763,7 +2009,6 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       faceParamsScratch.actionProgress = actionProgress;
       const face = computeTikhonFaceExpression(faceParamsScratch, faceScratch);
 
-      const t9 = 1 - Math.exp(-9 * dt);
       const t10 = 1 - Math.exp(-10 * dt);
       const t12 = 1 - Math.exp(-12 * dt);
       const t14 = 1 - Math.exp(-14 * dt);
@@ -1775,19 +2020,11 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       const breathExpand = 1 + breath * 0.026 + face.cheekPuff * 0.18 + gait.sprayWeight * 0.04;
       bodyGroup.scale.set(breathExpand, 1 - breath * 0.015 - justLandedIntensity * 0.08, breathExpand);
       midgutMat.emissiveIntensity = 0.34 + (isLowMoisture ? -0.14 : 0.08) + wetness * 0.16;
-      const swimBob = gait.swimWeight * (0.14 + Math.sin(time * 4.6) * 0.055);
-      const glideLift = gait.glideWeight * 0.08;
-      bodyGroup.position.y =
-        breath * 0.016 +
-        Math.abs(Math.sin(distanceTraveled * 4.4)) * (0.042 + gait.runWeight * 0.03) * gait.walkWeight * (1 - gait.swimWeight * 0.5) +
-        swimBob +
-        glideLift -
-        justLandedIntensity * 0.055;
+      bodyGroup.position.y += (gait.comHeave - bodyGroup.position.y) * t18;
       bodyGroup.position.z += (gait.sprayWeight * -0.055 + gait.flourishWeight * 0.085 - bodyGroup.position.z) * t16;
 
       // Turn banking + pitch lean + swim/glide/spray/flourish body pitch & S-wave
-      const missingLegFavor = legsCount < 8 ? -0.028 : 0;
-      bodyGroup.rotation.z += (gait.bodyRoll + missingLegFavor - bodyGroup.rotation.z) * t12;
+      bodyGroup.rotation.z += (gait.bodyRoll - bodyGroup.rotation.z) * t12;
       bodyGroup.rotation.x += (gait.bodyPitch - bodyGroup.rotation.x) * t12;
       const comboSign = comboStep % 3 === 1 ? -1 : 1;
       const targetBodyYaw =
@@ -1797,37 +2034,49 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
 
       for (let idx = 0; idx < tergitePivots.length; idx++) {
         const tp = tergitePivots[idx];
-        const targetRot = tp.baseTilt + gait.dorsalWave[idx] - gait.glideWeight * 0.07;
+        const pelvisWeight = idx >= 2 ? 1 : -0.35;
+        const targetRot =
+          tp.baseTilt + gait.dorsalWave[idx] + gait.pelvisPitchLag * pelvisWeight - gait.glideWeight * 0.07;
         tp.grp.rotation.x += (targetRot - tp.grp.rotation.x) * t14;
         tp.grp.rotation.y += (gait.dorsalTwist[idx] - tp.grp.rotation.y) * t14;
-        tp.grp.position.y = tp.baseY + gait.dorsalWave[idx] * 0.12 + gait.glideWeight * 0.025 - justLandedIntensity * 0.035;
+        tp.grp.position.x += (gait.dorsalSway[idx] - tp.grp.position.x) * t14;
+        tp.grp.position.y =
+          tp.baseY + gait.dorsalWave[idx] * 0.12 + gait.glideWeight * 0.025 - justLandedIntensity * 0.035;
       }
 
-      // Deploy lateral glide wing membranes smoothly when gliding through the air
+      // Deploy lateral glide wing membranes with aerodynamic bank-aileron & dive pitch twist
       const wingOpenAmt = Math.max(0, Math.min(1, gait.glideWeight * 1.15));
       const wingVisible = wingOpenAmt > 0.04;
       const wingFlap = wingVisible ? Math.sin(time * 11.5) * 0.12 * wingOpenAmt : 0;
+      const wingPitchTrim = wingVisible ? Math.max(-0.24, Math.min(0.24, -velY * 0.045)) : 0;
+      const wingBankRoll = wingVisible ? Math.max(-0.22, Math.min(0.22, turnRate * 0.045)) : 0;
       for (let i = 0; i < glideWingPivots.length; i++) {
         const gw = glideWingPivots[i];
         gw.grp.visible = wingVisible;
         if (wingVisible) {
           gw.grp.scale.set(0.15 + wingOpenAmt * 0.92, 0.5 + wingOpenAmt * 0.5, 0.5 + wingOpenAmt * 0.55);
-          gw.grp.rotation.z = gw.side * (0.18 + wingOpenAmt * 0.22 + wingFlap);
+          gw.grp.rotation.z = gw.side * (0.18 + wingOpenAmt * 0.22 + wingFlap) - wingBankRoll;
+          gw.grp.rotation.x = wingPitchTrim;
+          gw.grp.rotation.y = gw.side * wingPitchTrim * 0.35;
         }
       }
 
-      caudalPivot.rotation.y = Math.sin(time * (gait.swimWeight > 0.2 ? 6.2 : 2.1)) * (0.06 + gait.swimWeight * 0.22);
-      caudalPivot.rotation.x = gait.glideWeight * 0.24 - gait.swimWeight * 0.08;
-      caudalPivot.rotation.z += (gait.glideWeight * -turnRate * 0.08 - caudalPivot.rotation.z) * t12;
+      const caudalTurnTarget = Math.max(-0.34, Math.min(0.34, -turnRate * (0.055 + gait.swimWeight * 0.05)));
+      const caudalYawTarget =
+        Math.sin(time * (gait.swimWeight > 0.2 ? 6.4 : 2.1) - 1.1) * (0.06 + gait.swimWeight * 0.28) + caudalTurnTarget;
+      const caudalSwimFlukePitch = gait.swimWeight * Math.sin(time * 6.4 - 1.4) * 0.16;
+      caudalPivot.rotation.y += (caudalYawTarget - caudalPivot.rotation.y) * t12;
+      caudalPivot.rotation.x += (gait.glideWeight * 0.26 - gait.swimWeight * 0.08 + caudalSwimFlukePitch + gait.pelvisPitchLag * 0.85 - caudalPivot.rotation.x) * t12;
+      caudalPivot.rotation.z += (gait.glideWeight * -turnRate * 0.09 - gait.bodyRoll * 0.38 - caudalPivot.rotation.z) * t12;
 
-      // Cervical neck stabilization + head gaze + micromimic expressions
+      // Cervical neck stabilization + turning head anticipation + horizon stabilization + micromimic expressions
       const kin = computeTurnBankAndHeadLook(turnRate, speed, turnKinScratch);
-      neckPivot.rotation.y += (kin.headYaw * 0.45 - neckPivot.rotation.y) * t12;
-      neckPivot.rotation.x += (-gait.bodyPitch * 0.42 + gait.sprayWeight * -0.14 - neckPivot.rotation.x) * t12;
-      headGroup.rotation.y += (kin.headYaw * 0.65 + (isSpeaking ? Math.sin(time * 3.1) * 0.08 : 0) - headGroup.rotation.y) * t10;
-      headGroup.rotation.x += (kin.headPitch + face.snoutPitch - justLandedIntensity * 0.09 - headGroup.rotation.x) * t10;
+      neckPivot.rotation.y += (kin.headYaw * 0.52 - neckPivot.rotation.y) * t14;
+      neckPivot.rotation.x += (-gait.bodyPitch * 0.46 + gait.sprayWeight * -0.14 - neckPivot.rotation.x) * t12;
+      headGroup.rotation.y += (kin.headYaw * 0.72 + (isSpeaking ? Math.sin(time * 3.1) * 0.08 : 0) - headGroup.rotation.y) * t12;
+      headGroup.rotation.x += (kin.headPitch + face.snoutPitch - justLandedIntensity * 0.09 - headGroup.rotation.x) * t12;
       const curiosityCant = nearInteractable || nearFood ? Math.sin(time * 1.9) * 0.042 : 0;
-      headGroup.rotation.z += (face.browRoll * 0.45 + curiosityCant - headGroup.rotation.z) * t9;
+      headGroup.rotation.z += (face.browRoll * 0.45 + gait.headRoll + curiosityCant - headGroup.rotation.z) * t10;
 
       const curiousBrowSkew = nearInteractable ? 0.018 : 0;
       for (let i = 0; i < browPivots.length; i++) {
@@ -1931,14 +2180,16 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
         const lf = gait.legFrames[i];
         const dirSign = lj.isRear ? -1 : 1;
         const injuryBrace = missingLeftMidLeg && (i === 0 || i === 4) ? 0.095 : 0;
+        const pairLoadWeight = 0.85 + Math.floor(i / 2) * 0.12;
+        const landLoad = justLandedIntensity * pairLoadWeight;
 
         lj.hipPivot.rotation.x += (lf.hipSwing * dirSign - lj.hipPivot.rotation.x) * t18;
         lj.hipPivot.position.y =
-          0.32 + Math.max(0, lf.femurLift) * 0.045 - justLandedIntensity * 0.028;
+          0.32 + Math.max(0, lf.femurLift) * 0.045 - landLoad * 0.032;
 
-        lj.femurPivot.rotation.z += (lj.side * (-lf.femurLift * 0.62 - injuryBrace) - lj.femurPivot.rotation.z) * t18;
-        lj.tibiaPivot.rotation.x += ((lf.kneeBend + justLandedIntensity * 0.26) * dirSign * 0.68 - lj.tibiaPivot.rotation.x) * t18;
-        lj.footPivot.rotation.x += ((lf.anklePitch - justLandedIntensity * 0.18) * dirSign - lj.footPivot.rotation.x) * t18;
+        lj.femurPivot.rotation.z += (lj.side * (-lf.femurLift * 0.62 - injuryBrace + landLoad * 0.14) - lj.femurPivot.rotation.z) * t18;
+        lj.tibiaPivot.rotation.x += ((lf.kneeBend + landLoad * 0.28) * dirSign * 0.68 - lj.tibiaPivot.rotation.x) * t18;
+        lj.footPivot.rotation.x += ((lf.anklePitch - landLoad * 0.2) * dirSign - lj.footPivot.rotation.x) * t18;
         lj.footPivot.rotation.z += (lf.wristRoll - lj.footPivot.rotation.z) * t18;
 
         if (lj.slashRibbon) {
@@ -1967,21 +2218,29 @@ export function createTikhonRig(mats: MaterialBank): TikhonRig {
       }
 
       // Step Verlet Moss-Silk Cape simulation (Zero-GC in-place vertex update)
-      capeParamsScratch.dt = dt;
-      capeParamsScratch.time = time;
-      capeParamsScratch.speed = speed;
-      capeParamsScratch.turnRate = turnRate;
-      capeParamsScratch.velY = velY;
-      capeParamsScratch.isGrounded = isGrounded;
-      capeParamsScratch.wetness = wetness;
-      capeParamsScratch.windX = windX + (isGustWarning ? Math.sin(time * 7.5) * 3.8 : 0);
-      capeParamsScratch.windZ = windZ + (isGustWarning ? -2.8 : 0);
-      capeParamsScratch.flourishWeight = gait.flourishWeight;
-      capeParamsScratch.sprayWeight = gait.sprayWeight;
-      capeParamsScratch.glideWeight = gait.glideWeight;
-      capeParamsScratch.swimWeight = gait.swimWeight;
-      stepVerletCape(capeObj.state, capeParamsScratch);
-      syncCapeBufferGeometry(capeObj.state, capeObj.geometry);
+      if (dt > 0.0001) {
+        capeParamsScratch.dt = dt;
+        capeParamsScratch.time = time;
+        capeParamsScratch.speed = speed;
+        capeParamsScratch.turnRate = turnRate;
+        capeParamsScratch.velY = velY;
+        capeParamsScratch.isGrounded = isGrounded;
+        capeParamsScratch.wetness = wetness;
+        capeParamsScratch.windX = windX + (isGustWarning ? Math.sin(time * 7.5) * 3.8 : 0);
+        capeParamsScratch.windZ = windZ + (isGustWarning ? -2.8 : 0);
+        capeParamsScratch.flourishWeight = gait.flourishWeight;
+        capeParamsScratch.sprayWeight = gait.sprayWeight;
+        capeParamsScratch.glideWeight = gait.glideWeight;
+        capeParamsScratch.swimWeight = gait.swimWeight;
+        stepVerletCape(capeObj.state, capeParamsScratch);
+        syncCapeBufferGeometry(capeObj.state, capeObj.geometry);
+        const targetCapeRough = 0.62 - wetness * 0.34;
+        if (Math.abs(capeObj.material.roughness - targetCapeRough) > 0.005) {
+          capeObj.material.roughness = targetCapeRough;
+          capeObj.material.clearcoat = 0.24 + wetness * 0.62;
+          capeObj.material.sheenRoughness = 0.34 - wetness * 0.16;
+        }
+      }
     }
 
     if (isJelly) {
@@ -2075,7 +2334,7 @@ export function createFootprintPool(mats: MaterialBank): FootprintPool {
     padParts.push(claw);
   }
   const geo = mergeGeometries(padParts);
-  padParts.forEach((p) => p.dispose());
+  for (let i = 0; i < padParts.length; i++) padParts[i].dispose();
   const mesh = new THREE.InstancedMesh(geo, mats.footprintMat, count);
   mesh.frustumCulled = false;
 
@@ -2145,7 +2404,10 @@ const NPC_SHARED_GEOS = {
   palpTiny: new THREE.CapsuleGeometry(0.012, 0.055, 4, 6),
   irisDisc: new THREE.CircleGeometry(1, 14),
 };
-const NPC_SHARED_GEO_SET = new Set<THREE.BufferGeometry>(Object.values(NPC_SHARED_GEOS));
+const NPC_SHARED_GEO_SET = new Set<THREE.BufferGeometry>([
+  ...Object.values(NPC_SHARED_GEOS),
+  SHARED_CONTACT_SHADOW_GEO,
+]);
 const SHARED_MATS_CACHE = new WeakMap<MaterialBank, Set<THREE.Material>>();
 
 function getSharedMatSet(mats: MaterialBank): Set<THREE.Material> {
@@ -2271,6 +2533,16 @@ interface NpcAnimRig {
     row: number;
     baseHipZ: number;
   }[];
+  umoShell?: THREE.Object3D;
+  umoFoot?: THREE.Object3D;
+  semyonScroll?: THREE.Object3D;
+  semyonQuill?: THREE.Object3D;
+  lastAnimTime?: number;
+  crownPhase?: number;
+  crownSpeed?: number;
+  haloPhase?: number;
+  lanternVelZ?: number;
+  lanternAngleZ?: number;
 }
 
 /**
@@ -2467,17 +2739,17 @@ export function createSusyaModel(
   sageCrown.position.y = 0.15;
   head.add(sageCrown);
 
-  [-0.075, 0.075].forEach((ex) => {
+  for (let side = -1; side <= 1; side += 2) {
     const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeSmall, eyeMat);
-    eye.position.set(ex, 0.02, 0.185);
+    eye.position.set(side * 0.075, 0.02, 0.185);
     head.add(eye);
-  });
+  }
 
   const sleeveGeo = new THREE.CylinderGeometry(0.058, 0.155, 0.58, 12);
   const cuffGeo = new THREE.TorusGeometry(0.145, 0.015, 6, 16);
   cuffGeo.rotateX(Math.PI / 2);
   const sleeves: { mesh: THREE.Mesh; side: -1 | 1 }[] = [];
-  [-1, 1].forEach((side) => {
+  for (let side = -1; side <= 1; side += 2) {
     const sleeve = new THREE.Mesh(sleeveGeo, jadeMat);
     sleeve.position.set(side * 0.30, 0.58, 0.04);
     sleeve.rotation.z = side * 0.42;
@@ -2487,21 +2759,23 @@ export function createSusyaModel(
     sleeve.add(cuff);
     deployedForm.add(sleeve);
     sleeves.push({ mesh: sleeve, side: side as -1 | 1 });
-  });
+  }
 
   const orbiterGroup = new THREE.Group();
   orbiterGroup.position.set(0, 1.52, 0);
   const armillaryRings: THREE.Mesh[] = [];
-  [
+  const ringRots: readonly [number, number, number][] = [
     [0.4, 0, 0],
     [-0.55, 0.65, 0.35],
-  ].forEach(([rx, ry, rz], idx) => {
+  ];
+  for (let idx = 0; idx < ringRots.length; idx++) {
+    const [rx, ry, rz] = ringRots[idx];
     const ring = new THREE.Mesh(armillaryGeo, tieMat);
     ring.rotation.set(rx, ry, rz);
     ring.scale.setScalar(idx === 0 ? 1.0 : 0.86);
     orbiterGroup.add(ring);
     armillaryRings.push(ring);
-  });
+  }
 
   const orbitSuns: THREE.Mesh[] = [];
   const sunMats = [sunMatAmber, sunMatCrimson, sunMatCyan];
@@ -2688,13 +2962,14 @@ export function createNpcModel(
       roughness: 0.25,
     });
     const mastaxJaws: { mesh: THREE.Object3D; side: -1 | 1 }[] = [];
-    [-1, 1].forEach((side) => {
+    for (let j = 0; j < 2; j++) {
+      const side: -1 | 1 = j === 0 ? -1 : 1;
       const jaw = new THREE.Mesh(NPC_SHARED_GEOS.palpTiny, jawMat);
       jaw.position.set(side * 0.075, 0.98, 0.14);
       jaw.rotation.set(0.3, 0, side * 0.55);
       bodyRoot.add(jaw);
-      mastaxJaws.push({ mesh: jaw, side: side as -1 | 1 });
-    });
+      mastaxJaws.push({ mesh: jaw, side });
+    }
     animRefs.mastaxJaws = mastaxJaws;
 
     const stomach = new THREE.Mesh(
@@ -2719,7 +2994,8 @@ export function createNpcModel(
     });
     const bGlintMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
     const bubbleLids: THREE.Object3D[] = [];
-    [-1, 1].forEach((side) => {
+    for (let e = 0; e < 2; e++) {
+      const side = e === 0 ? -1 : 1;
       const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeSmall, bEyeMat);
       eye.position.set(side * 0.14, 1.26, 0.37);
       const glint = new THREE.Mesh(NPC_SHARED_GEOS.glint, bGlintMat);
@@ -2731,7 +3007,7 @@ export function createNpcModel(
       lid.rotation.x = -0.35;
       bodyRoot.add(eye, lid);
       bubbleLids.push(lid);
-    });
+    }
     animRefs.lids = bubbleLids;
 
     // Twin counter-rotating trochal corona wheels w/ brass hub bezels
@@ -2791,12 +3067,13 @@ export function createNpcModel(
       pedalGrp.add(seg);
     }
     const toeGeo = new THREE.ConeGeometry(0.028, 0.16, 8);
-    [-0.055, 0.055].forEach((tx) => {
+    for (let t = 0; t < 2; t++) {
+      const tx = t === 0 ? -0.055 : 0.055;
       const toe = new THREE.Mesh(toeGeo, crownMat);
       toe.position.set(tx, -0.28, -0.18);
       toe.rotation.x = -Math.PI * 0.78;
       pedalGrp.add(toe);
-    });
+    }
   } else if (kind === 'umo') {
     // Snail Umo: True 3.25-whorl logarithmic helical shell + ruffled muscular foot + 4 eye/sensory stalks
     // + cornea glints & blinking eye-lids + animated radula mouth + satchel & swinging lantern
@@ -2844,14 +3121,50 @@ export function createNpcModel(
       new THREE.Vector2(0.24, 0.74),
       new THREE.Vector2(0.001, 0.84),
     ];
-    const footGeo = prepareOrganicGeo(new THREE.LatheGeometry(footProfile, 26));
+    const footGeo = new THREE.LatheGeometry(footProfile, 30);
     footGeo.rotateX(Math.PI / 2);
+    const uFootPos = footGeo.attributes.position;
+    for (let i = 0; i < uFootPos.count; i++) {
+      const fx = uFootPos.getX(i);
+      const fy = uFootPos.getY(i);
+      const fz = uFootPos.getZ(i);
+      const edgeRim = Math.min(1, Math.sqrt(fx * fx + fz * fz * 0.25) / 0.34);
+      const wave = fy < 0.08 ? Math.sin(fz * 13.0) * 0.028 * edgeRim : 0;
+      uFootPos.setXYZ(i, fx * (1 + wave * 0.5), fy + wave, fz);
+    }
+    prepareOrganicGeo(footGeo);
     const foot = new THREE.Mesh(footGeo, bodyMat);
     foot.scale.set(1.06, 0.56, 1.0);
     foot.position.set(0, 0.19, 0.05);
     foot.castShadow = true;
     foot.receiveShadow = true;
     bodyRoot.add(foot);
+    animRefs.umoFoot = foot;
+
+    const mucusRimCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0, 0.04, 0.86),
+        new THREE.Vector3(0.36, 0.035, 0.52),
+        new THREE.Vector3(0.42, 0.03, 0.05),
+        new THREE.Vector3(0.34, 0.032, -0.45),
+        new THREE.Vector3(0, 0.038, -0.74),
+        new THREE.Vector3(-0.34, 0.032, -0.45),
+        new THREE.Vector3(-0.42, 0.03, 0.05),
+        new THREE.Vector3(-0.36, 0.035, 0.52),
+      ],
+      true
+    );
+    const mucusRimGeo = prepareOrganicGeo(new THREE.TubeGeometry(mucusRimCurve, 32, 0.032, 8, true));
+    const mucusRimMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6dcc8,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const mucusRim = new THREE.Mesh(mucusRimGeo, mucusRimMat);
+    bodyRoot.add(mucusRim);
 
     const mantle = new THREE.Mesh(
       prepareOrganicGeo(new THREE.TorusGeometry(0.28, 0.06, 10, 22)),
@@ -2870,10 +3183,25 @@ export function createNpcModel(
     headDome.scale.set(0.95, 0.85, 1.1);
     headGrp.add(headDome);
 
-    // Radula oral mouth-flap on front ventral head
-    const mouthFlap = new THREE.Mesh(NPC_SHARED_GEOS.mouthArc, leatherClaspMat);
-    mouthFlap.position.set(0, -0.05, 0.21);
-    mouthFlap.rotation.set(Math.PI + 0.15, 0, 0);
+    // Sculpted anatomical radula odontophore & oral lip fold on ventral head
+    const radulaShape = new THREE.Shape();
+    radulaShape.moveTo(-0.072, 0.015);
+    radulaShape.quadraticCurveTo(0, -0.058, 0.072, 0.015);
+    radulaShape.quadraticCurveTo(0, -0.012, -0.072, 0.015);
+    const radulaGeo = prepareOrganicGeo(
+      new THREE.ExtrudeGeometry(radulaShape, {
+        depth: 0.045,
+        bevelEnabled: true,
+        bevelSegments: 2,
+        steps: 1,
+        bevelSize: 0.01,
+        bevelThickness: 0.012,
+      })
+    );
+    radulaGeo.translate(0, 0, -0.022);
+    const mouthFlap = new THREE.Mesh(radulaGeo, leatherClaspMat);
+    mouthFlap.position.set(0, -0.052, 0.215);
+    mouthFlap.rotation.set(0.22, 0, 0);
     headGrp.add(mouthFlap);
     animRefs.mouthFlap = mouthFlap;
 
@@ -2882,9 +3210,20 @@ export function createNpcModel(
       new THREE.Vector3(0.08, 0.24, 0.12),
       new THREE.Vector3(0.13, 0.42, 0.16),
     ]);
-    const upperStalkGeo = prepareOrganicGeo(new THREE.TubeGeometry(upperStalkCurve, 8, 0.028, 7, false));
-    const eyeSphereGeo = new THREE.SphereGeometry(0.052, 10, 8);
-    const eyeLidGeo = new THREE.SphereGeometry(0.057, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const upperStalkGeo = prepareOrganicGeo(new THREE.TubeGeometry(upperStalkCurve, 10, 0.028, 8, false));
+    const eyecupCollarGeo = prepareOrganicGeo(
+      new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.026, -0.045),
+          new THREE.Vector2(0.036, -0.02),
+          new THREE.Vector2(0.056, 0.008),
+          new THREE.Vector2(0.048, 0.02),
+        ],
+        14
+      )
+    );
+    const eyeSphereGeo = new THREE.SphereGeometry(0.052, 12, 10);
+    const eyeLidGeo = new THREE.SphereGeometry(0.058, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
     const umoIrisMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: mats.eyeIrisGoldTex,
@@ -2892,14 +3231,22 @@ export function createNpcModel(
       emissiveIntensity: 0.24,
       roughness: 0.18,
     });
-    const feelerGeo = new THREE.CylinderGeometry(0.014, 0.024, 0.2, 6);
+    const feelerCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.05, -0.06, 0.09),
+      new THREE.Vector3(0.09, -0.09, 0.18),
+    ]);
+    const feelerGeo = prepareOrganicGeo(new THREE.TubeGeometry(feelerCurve, 7, 0.016, 6, false));
     const feelers: THREE.Object3D[] = [];
     const umoLids: THREE.Object3D[] = [];
     const umoEyes: THREE.Object3D[] = [];
-    [-1, 1].forEach((side) => {
+    for (let side = -1; side <= 1; side += 2) {
       const stalk = new THREE.Mesh(upperStalkGeo, bodyMat);
       stalk.position.set(side * 0.09, 0.12, 0.08);
       if (side < 0) stalk.scale.x = -1;
+      const eyecup = new THREE.Mesh(eyecupCollarGeo, bodyMat);
+      eyecup.position.set(0.125, 0.40, 0.155);
+      eyecup.rotation.set(0.28, 0, -0.22);
       const bulb = new THREE.Mesh(eyeSphereGeo, eyeBulbMat);
       bulb.position.set(0.13, 0.42, 0.16);
       const uIris = new THREE.Mesh(NPC_SHARED_GEOS.irisDisc, umoIrisMat);
@@ -2913,7 +3260,7 @@ export function createNpcModel(
       const lid = new THREE.Mesh(eyeLidGeo, bodyMat);
       lid.position.copy(bulb.position);
       lid.rotation.x = -0.5;
-      stalk.add(bulb, lid);
+      stalk.add(eyecup, bulb, lid);
       headGrp.add(stalk);
       umoEyes.push(bulb);
       umoLids.push(lid);
@@ -2921,11 +3268,11 @@ export function createNpcModel(
       else animRefs.antRight = stalk;
 
       const feeler = new THREE.Mesh(feelerGeo, bodyMat);
-      feeler.position.set(side * 0.11, -0.05, 0.19);
-      feeler.rotation.set(0.85, 0, -side * 0.42);
+      feeler.position.set(side * 0.11, -0.05, 0.16);
+      if (side < 0) feeler.scale.x = -1;
       headGrp.add(feeler);
       feelers.push(feeler);
-    });
+    }
     animRefs.feelers = feelers;
     animRefs.lids = umoLids;
     animRefs.npcEyes = umoEyes;
@@ -2937,6 +3284,7 @@ export function createNpcModel(
     shell.castShadow = true;
     shell.receiveShadow = true;
     bodyRoot.add(shell);
+    animRefs.umoShell = shell;
 
     // Sculpted iridescent peristome aperture lip bezel on snail shell opening
     const shellLip = new THREE.Mesh(
@@ -2997,11 +3345,12 @@ export function createNpcModel(
     clasp.castShadow = true;
 
     const packRivetGeo = new THREE.SphereGeometry(0.018, 6, 6);
-    [-0.12, 0.12].forEach((rz) => {
+    for (let r = 0; r < 2; r++) {
+      const rz = r === 0 ? -0.12 : 0.12;
       const stud = new THREE.Mesh(packRivetGeo, mats.brushedMetalMat);
       stud.position.set(0.17, -0.01, rz);
       clasp.add(stud);
-    });
+    }
 
     const buckle = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 6, 12), mats.brushedMetalMat);
     buckle.position.set(0.63, 0.65, -0.12);
@@ -3158,9 +3507,48 @@ export function createNpcModel(
     bodyRoot.add(core);
     animRefs.mastax = core;
 
-    // Spinning caustic iris ring inside Lucy's translucent water body + pearlescent tip crown
+    // Inner refractive surface-tension mantle shell + twisted bi-helical caustic vortex ribbon inside Lucy
+    const innerMantleGeo = prepareOrganicGeo(new THREE.LatheGeometry(dropProfile, 22));
+    innerMantleGeo.scale(0.82, 0.84, 0.82);
+    const innerMantleMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.65,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    mats.applyBioCausticShader(innerMantleMat, 'lucy-inner-mantle-v1', 1.15);
+    const innerMantle = new THREE.Mesh(innerMantleGeo, innerMantleMat);
+    innerMantle.position.y = 0.06;
+    bodyRoot.add(innerMantle);
+
+    const causticCollarProfile = [
+      new THREE.Vector2(0.42, 0.0),
+      new THREE.Vector2(0.55, 0.028),
+      new THREE.Vector2(0.68, 0.012),
+      new THREE.Vector2(0.76, 0.036),
+      new THREE.Vector2(0.82, 0.005),
+      new THREE.Vector2(0.42, 0.0),
+    ];
+    const causticCollar = new THREE.Mesh(
+      prepareOrganicGeo(new THREE.LatheGeometry(causticCollarProfile, 26)),
+      innerMantleMat
+    );
+    causticCollar.position.y = 0.018;
+    bodyRoot.add(causticCollar);
+
+    const lucyVortexCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.32, -0.1, 0),
+      new THREE.Vector3(0, 0.08, 0.34),
+      new THREE.Vector3(-0.32, 0.14, 0),
+      new THREE.Vector3(0, -0.08, -0.34),
+      new THREE.Vector3(0.32, -0.1, 0),
+    ]);
     const coreRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.32, 0.016, 6, 24),
+      new THREE.TubeGeometry(lucyVortexCurve, 28, 0.015, 6, true),
       mats.webNodeMat
     );
     coreRing.position.y = 0.48;
@@ -3196,7 +3584,8 @@ export function createNpcModel(
     const lucyEyes: THREE.Object3D[] = [];
     const lucyLids: THREE.Object3D[] = [];
     const lucyBrows: { mesh: THREE.Object3D; side: -1 | 1; baseRotZ: number; baseY: number }[] = [];
-    [-1, 1].forEach((side) => {
+    for (let e = 0; e < 2; e++) {
+      const side: -1 | 1 = e === 0 ? -1 : 1;
       const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeLarge, eyeMat);
       eye.scale.setScalar(0.92);
       eye.position.set(side * 0.17, 0.56, 0.44);
@@ -3218,8 +3607,8 @@ export function createNpcModel(
       bodyRoot.add(eye, lid, brow);
       lucyEyes.push(eye);
       lucyLids.push(lid);
-      lucyBrows.push({ mesh: brow, side: side as -1 | 1, baseRotZ: browRotZ, baseY: 0.68 });
-    });
+      lucyBrows.push({ mesh: brow, side, baseRotZ: browRotZ, baseY: 0.68 });
+    }
     animRefs.npcEyes = lucyEyes;
     animRefs.lids = lucyLids;
     animRefs.brows = lucyBrows;
@@ -3232,14 +3621,32 @@ export function createNpcModel(
 
     const haloGrp = new THREE.Group();
     haloGrp.position.y = 0.72;
-    const pearlGeo = new THREE.OctahedronGeometry(0.062, 0);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      const pearl = new THREE.Mesh(pearlGeo, mats.webNodeMat);
-      pearl.scale.set(0.85, 1.35, 0.85);
-      pearl.position.set(Math.cos(a) * 0.68, Math.sin(i * 1.5) * 0.12, Math.sin(a) * 0.68);
-      haloGrp.add(pearl);
+    const pearlDropGeo = prepareOrganicGeo(
+      new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.001, -0.055),
+          new THREE.Vector2(0.042, -0.02),
+          new THREE.Vector2(0.038, 0.022),
+          new THREE.Vector2(0.015, 0.062),
+          new THREE.Vector2(0.001, 0.085),
+        ],
+        10
+      )
+    );
+    const pearlInst = new THREE.InstancedMesh(pearlDropGeo, mats.webNodeMat, 12);
+    const lucyDummy = new THREE.Object3D();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const rad = 0.66 + (i % 2) * 0.09;
+      lucyDummy.position.set(Math.cos(a) * rad, Math.sin(i * 1.9) * 0.18, Math.sin(a) * rad);
+      lucyDummy.rotation.set(0.18 * Math.sin(i), a, 0.14 * Math.cos(i));
+      lucyDummy.scale.setScalar(i % 3 === 0 ? 1.15 : 0.76);
+      lucyDummy.updateMatrix();
+      pearlInst.setMatrixAt(i, lucyDummy.matrix);
     }
+    pearlInst.instanceMatrix.needsUpdate = true;
+    pearlInst.computeBoundingSphere();
+    haloGrp.add(pearlInst);
     bodyRoot.add(haloGrp);
     animRefs.haloPearls = haloGrp;
   } else if (kind === 'dunya') {
@@ -3261,9 +3668,8 @@ export function createNpcModel(
     });
     mats.applyBioRimShader(shellMat, 'npc-dunya', 0xfef08a, 0.3);
 
-    const carapaceGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.52, 22, 16));
+    const carapaceGeo = sculptDunyaCarapaceGeometry();
     const carapace = new THREE.Mesh(carapaceGeo, shellMat);
-    carapace.scale.set(0.66, 1.24, 1.05);
     carapace.position.set(0, 0.8, 0);
     carapace.castShadow = true;
     bodyRoot.add(carapace);
@@ -3275,7 +3681,7 @@ export function createNpcModel(
       roughness: 0.25,
     });
 
-    // Sculpted dorsal bivalve ridge seam + ornamental carapace crest ribs
+    // Sculpted dorsal bivalve ridge seam + ventral chitinous carapace margin setae (InstancedMesh, 1 draw call)
     const dorsalKeel = new THREE.Mesh(
       prepareOrganicGeo(new THREE.TorusGeometry(0.52, 0.022, 6, 24, Math.PI * 1.3)),
       eggMat
@@ -3285,37 +3691,89 @@ export function createNpcModel(
     dorsalKeel.rotation.set(0.25, Math.PI / 2, 0);
     bodyRoot.add(dorsalKeel);
 
+    const carapaceSetaCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.018, -0.042, -0.028),
+      new THREE.Vector3(0.032, -0.088, -0.068),
+    ]);
+    const carapaceSetaGeo = prepareOrganicGeo(new THREE.TubeGeometry(carapaceSetaCurve, 6, 0.007, 5, false));
+    const carapaceSetaInst = new THREE.InstancedMesh(carapaceSetaGeo, eggMat, 32);
+    const dunyaDummy = new THREE.Object3D();
+    for (let s = 0; s < 32; s++) {
+      const side = s % 2 === 0 ? -1 : 1;
+      const t = Math.floor(s / 2) / 15;
+      const ang = -0.35 + t * 2.55;
+      dunyaDummy.position.set(side * (0.16 + Math.sin(t * Math.PI) * 0.14), 0.78 - Math.cos(ang) * 0.56, Math.sin(ang) * 0.48 - 0.05);
+      dunyaDummy.rotation.set(0.35 + t * 0.4, side * 0.35, -side * 0.32);
+      if (side < 0) dunyaDummy.scale.set(-0.9, 0.9, 0.9);
+      else dunyaDummy.scale.set(0.9, 0.9, 0.9);
+      dunyaDummy.updateMatrix();
+      carapaceSetaInst.setMatrixAt(s, dunyaDummy.matrix);
+    }
+    carapaceSetaInst.instanceMatrix.needsUpdate = true;
+    carapaceSetaInst.computeBoundingSphere();
+    bodyRoot.add(carapaceSetaInst);
+
     const crest = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), shellMat);
     crest.scale.set(0.68, 1.05, 1.18);
     crest.position.set(0, 1.24, 0.22);
     bodyRoot.add(crest);
 
-    const spina = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.58, 8), shellMat);
-    spina.position.set(0, 0.32, -0.56);
+    const spinaProfile = [
+      new THREE.Vector2(0.058, 0.0),
+      new THREE.Vector2(0.038, 0.18),
+      new THREE.Vector2(0.018, 0.42),
+      new THREE.Vector2(0.001, 0.60),
+    ];
+    const spina = new THREE.Mesh(prepareOrganicGeo(new THREE.LatheGeometry(spinaProfile, 10)), shellMat);
+    spina.position.set(0, 0.52, -0.36);
     spina.rotation.x = -Math.PI * 0.68;
     bodyRoot.add(spina);
 
-    // Faceted dark compound eye + cluster glints + brass bezel ring + curved blinking lid
+    // Faceted dark compound eye + 14 InstancedMesh ommatidia facets + brass bezel ring + curved blinking lid
     const eye = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 14, 12),
       new THREE.MeshPhysicalMaterial({ color: 0x090d16, roughness: 0.05, clearcoat: 1.0 })
     );
     eye.position.set(0, 1.24, 0.44);
+    const ommatidiaGeo = new THREE.SphereGeometry(0.022, 6, 5);
+    const ommatidiaInst = new THREE.InstancedMesh(
+      ommatidiaGeo,
+      new THREE.MeshPhysicalMaterial({ color: 0x1e1b4b, emissive: 0x78350f, emissiveIntensity: 0.25, roughness: 0.08, clearcoat: 1.0 }),
+      14
+    );
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    for (let f = 0; f < 14; f++) {
+      const fy = 1 - (f / 13) * 0.72;
+      const fr = Math.sqrt(Math.max(0, 1 - fy * fy));
+      const fTheta = goldenAngle * f;
+      dunyaDummy.position.set(Math.cos(fTheta) * fr * 0.098, Math.sin(fTheta) * fr * 0.098, fy * 0.102);
+      dunyaDummy.rotation.set(0, 0, 0);
+      dunyaDummy.scale.setScalar(1.0);
+      dunyaDummy.updateMatrix();
+      ommatidiaInst.setMatrixAt(f, dunyaDummy.matrix);
+    }
+    ommatidiaInst.instanceMatrix.needsUpdate = true;
+    ommatidiaInst.computeBoundingSphere();
+    eye.add(ommatidiaInst);
+
     const eyeBezel = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.012, 6, 18), mats.brushedMetalMat);
     eyeBezel.position.set(0, 1.24, 0.47);
     const glintMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-    [
-      [-0.032, 0.035, 0.09],
-      [0.03, 0.028, 0.092],
-      [0, -0.02, 0.098],
-    ].forEach(([gx, gy, gz]) => {
+    const glintOffsets: readonly [number, number, number][] = [
+      [-0.032, 0.035, 0.095],
+      [0.03, 0.028, 0.096],
+      [0, -0.02, 0.102],
+    ];
+    for (let gIdx = 0; gIdx < glintOffsets.length; gIdx++) {
+      const [gx, gy, gz] = glintOffsets[gIdx];
       const gl = new THREE.Mesh(NPC_SHARED_GEOS.glint, glintMat);
       gl.scale.setScalar(0.65);
       gl.position.set(gx, gy, gz);
       eye.add(gl);
-    });
+    }
     const eyeLid = new THREE.Mesh(
-      new THREE.SphereGeometry(0.116, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.SphereGeometry(0.118, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
       shellMat
     );
     eyeLid.position.copy(eye.position);
@@ -3343,15 +3801,17 @@ export function createNpcModel(
     animRefs.mastax = heart;
 
     const eggGeo = new THREE.SphereGeometry(0.075, 10, 8);
-    [
+    const eggOffsets: readonly [number, number, number][] = [
       [0, 0.9, -0.18],
       [-0.08, 0.78, -0.24],
       [0.08, 0.76, -0.14],
-    ].forEach(([ex, ey, ez]) => {
+    ];
+    for (let eIdx = 0; eIdx < eggOffsets.length; eIdx++) {
+      const [ex, ey, ez] = eggOffsets[eIdx];
       const egg = new THREE.Mesh(eggGeo, eggMat);
       egg.position.set(ex, ey, ez);
       bodyRoot.add(egg);
-    });
+    }
 
     const thoracicLimbs: THREE.Object3D[] = [];
     const limbGeo = new THREE.CylinderGeometry(0.012, 0.018, 0.26, 5);
@@ -3378,9 +3838,14 @@ export function createNpcModel(
     ]);
     const antGeoA = prepareOrganicGeo(new THREE.TubeGeometry(branchCurveA, 8, 0.018, 6, false));
     const antGeoB = prepareOrganicGeo(new THREE.TubeGeometry(branchCurveB, 7, 0.014, 6, false));
-    const setaeFanGeo = new THREE.ConeGeometry(0.026, 0.18, 5);
+    const setaeFanCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.04, 0.08, -0.02),
+      new THREE.Vector3(0.06, 0.18, -0.05),
+    ]);
+    const setaeFanGeo = prepareOrganicGeo(new THREE.TubeGeometry(setaeFanCurve, 6, 0.014, 5, false));
     const dunyaPlumes: THREE.Object3D[] = [];
-    [-1, 1].forEach((side) => {
+    for (let side = -1; side <= 1; side += 2) {
       const antGrp = new THREE.Group();
       antGrp.position.set(side * 0.2, 1.12, 0.28);
       if (side < 0) antGrp.scale.x = -1;
@@ -3390,16 +3855,18 @@ export function createNpcModel(
       const elbow = new THREE.Group();
       elbow.position.set(0.16, 0.16, 0.08);
       elbow.add(new THREE.Mesh(antGeoA, antMat), new THREE.Mesh(antGeoB, antMat));
-      [
+      const plumeSpecs: readonly [number, number, number, number][] = [
         [0.36, 0.22, -0.05, 0.4],
         [0.4, -0.08, 0.12, -0.35],
-      ].forEach(([px, py, pz, tilt]) => {
+      ];
+      for (let pIdx = 0; pIdx < plumeSpecs.length; pIdx++) {
+        const [px, py, pz, tilt] = plumeSpecs[pIdx];
         const plume = new THREE.Mesh(setaeFanGeo, eggMat);
         plume.position.set(px, py, pz);
         plume.rotation.set(0, 0, -Math.PI * 0.42 + tilt);
         elbow.add(plume);
         dunyaPlumes.push(plume);
-      });
+      }
       antGrp.add(baseSeg, elbow);
       bodyRoot.add(antGrp);
       if (side < 0) {
@@ -3409,7 +3876,7 @@ export function createNpcModel(
         animRefs.antRight = antGrp;
         animRefs.antRightElbow = elbow;
       }
-    });
+    }
     animRefs.dunyaPlumes = dunyaPlumes;
   } else if (kind === 'semyon') {
     // Philosopher Dust Mite Semyon: Woolly hysterosoma + propodosoma + deterministic dorsal bristles +
@@ -3460,7 +3927,8 @@ export function createNpcModel(
     const sLids: THREE.Object3D[] = [];
     const sBrows: { mesh: THREE.Object3D; side: -1 | 1; baseRotZ: number; baseY: number }[] = [];
     const sPalps: { mesh: THREE.Object3D; side: -1 | 1; baseRotX: number; baseRotZ: number }[] = [];
-    [-1, 1].forEach((side) => {
+    for (let e = 0; e < 2; e++) {
+      const side: -1 | 1 = e === 0 ? -1 : 1;
       const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeMed, sEyeMat);
       eye.scale.setScalar(0.75);
       eye.position.set(side * 0.16, 0.08, 0.25);
@@ -3483,15 +3951,17 @@ export function createNpcModel(
       headGrp.add(eye, lid, brow);
       sEyes.push(eye);
       sLids.push(lid);
-      sBrows.push({ mesh: brow, side: side as -1 | 1, baseRotZ, baseY: 0.16 });
+      sBrows.push({ mesh: brow, side, baseRotZ, baseY: 0.16 });
 
-      // Articulated chelicerae palps flanking mouthparts
-      const palp = new THREE.Mesh(NPC_SHARED_GEOS.palpTiny, bristleMat);
-      palp.position.set(side * 0.095, -0.06, 0.29);
-      palp.rotation.set(0.6, 0, -side * 0.24);
+      // Articulated 2-segment chelate pedipalps flanking mouthparts
+      const palpGeo = sculptSemyonPedipalpGeo();
+      const palp = new THREE.Mesh(palpGeo, bristleMat);
+      if (side < 0) palp.scale.x = -1;
+      palp.position.set(side * 0.095, -0.05, 0.27);
+      palp.rotation.set(0.28, 0, -side * 0.18);
       headGrp.add(palp);
-      sPalps.push({ mesh: palp, side: side as -1 | 1, baseRotX: 0.6, baseRotZ: -side * 0.24 });
-    });
+      sPalps.push({ mesh: palp, side, baseRotX: 0.28, baseRotZ: -side * 0.18 });
+    }
     animRefs.npcEyes = sEyes;
     animRefs.lids = sLids;
     animRefs.brows = sBrows;
@@ -3507,6 +3977,15 @@ export function createNpcModel(
       mats.glassPaneMat
     );
     monocleGlass.position.copy(monocleRim.position);
+    const spectacleBridgeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.03, 0.11, 0.305),
+      new THREE.Vector3(-0.01, 0.135, 0.295),
+      new THREE.Vector3(-0.08, 0.11, 0.27),
+    ]);
+    const spectacleBridge = new THREE.Mesh(
+      new THREE.TubeGeometry(spectacleBridgeCurve, 8, 0.011, 6, false),
+      mats.brushedMetalMat
+    );
     // Tiny scholar velvet cap & spectacle temple bridge on Semyon
     const scholarCap = new THREE.Mesh(
       new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45),
@@ -3517,7 +3996,7 @@ export function createNpcModel(
     const capTassel = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.12, 6), mats.brushedMetalMat);
     capTassel.position.set(0.16, 0.24, -0.05);
     capTassel.rotation.z = -0.45;
-    headGrp.add(scholarCap, capTassel);
+    headGrp.add(scholarCap, capTassel, spectacleBridge);
 
     const chainPivot = new THREE.Group();
     chainPivot.position.set(0.28, 0.03, 0.28);
@@ -3555,22 +4034,41 @@ export function createNpcModel(
     }
     animRefs.miteLegs = miteLegs;
 
-    // Long sweeping dorsal sensory bristles (store deterministic baseRotZ!)
-    const setaGeo = new THREE.CylinderGeometry(0.008, 0.016, 0.62, 5);
+    // Feathered dorsal sensory bristles (store deterministic baseRotZ!) + 18 InstancedMesh hysterosoma setae
+    const setaGeo = sculptSemyonPlumoseBristleGeo();
     const bristles: { mesh: THREE.Object3D; baseRotZ: number }[] = [];
-    [
+    const bristleSpecs = [
       [-0.3, 0.78, -0.25, -0.6, 0.5],
       [0.3, 0.78, -0.25, -0.6, -0.5],
       [-0.22, 0.72, -0.58, -0.9, 0.3],
       [0.22, 0.72, -0.58, -0.9, -0.3],
-    ].forEach(([bx, by, bz, rx, rz]) => {
+    ];
+    for (let b = 0; b < bristleSpecs.length; b++) {
+      const spec = bristleSpecs[b];
       const br = new THREE.Mesh(setaGeo, bristleMat);
-      br.position.set(bx, by, bz);
-      br.rotation.set(rx, 0, rz);
+      br.position.set(spec[0], spec[1], spec[2]);
+      br.rotation.set(spec[3], 0, spec[4]);
       bodyRoot.add(br);
-      bristles.push({ mesh: br, baseRotZ: rz });
-    });
+      bristles.push({ mesh: br, baseRotZ: spec[4] });
+    }
     animRefs.bristles = bristles;
+
+    const microSetaInst = new THREE.InstancedMesh(setaGeo, bristleMat, 18);
+    const semyonDummy = new THREE.Object3D();
+    for (let s = 0; s < 18; s++) {
+      const side = s % 2 === 0 ? -1 : 1;
+      const row = Math.floor(s / 2);
+      const zOff = 0.22 - row * 0.095;
+      const lat = 0.34 + Math.sin((row / 8) * Math.PI) * 0.16;
+      semyonDummy.position.set(side * lat, 0.62 - (row % 3) * 0.05, zOff);
+      semyonDummy.rotation.set(-0.45 - row * 0.07, side * 0.32, -side * (0.58 + (row % 2) * 0.14));
+      semyonDummy.scale.setScalar(0.34 + (s % 3) * 0.05);
+      semyonDummy.updateMatrix();
+      microSetaInst.setMatrixAt(s, semyonDummy.matrix);
+    }
+    microSetaInst.instanceMatrix.needsUpdate = true;
+    microSetaInst.computeBoundingSphere();
+    bodyRoot.add(microSetaInst);
 
     // Rolled parchment scroll w/ brass spindle finials, ribbon & contoured feather quill
     const scrollGrp = new THREE.Group();
@@ -3581,11 +4079,12 @@ export function createNpcModel(
     const rodGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.74, 8);
     const scrollRod = new THREE.Mesh(rodGeo, mats.brushedMetalMat);
     const finialGeo = new THREE.SphereGeometry(0.042, 8, 8);
-    [-0.38, 0.38].forEach((ry) => {
+    for (let f = 0; f < 2; f++) {
+      const ry = f === 0 ? -0.38 : 0.38;
       const fin = new THREE.Mesh(finialGeo, mats.brushedMetalMat);
       fin.position.y = ry;
       scrollGrp.add(fin);
-    });
+    }
     const scrollSeal = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.012, 6, 16), mats.rustedMetalMat);
     scrollSeal.rotation.x = Math.PI / 2;
     scrollGrp.add(scroll, scrollRod, scrollSeal);
@@ -3601,6 +4100,8 @@ export function createNpcModel(
     quillNib.position.y = -0.22;
     quillGrp.add(quillShaft, quillVane, quillNib);
     bodyRoot.add(scrollGrp, quillGrp);
+    animRefs.semyonScroll = scrollGrp;
+    animRefs.semyonQuill = quillGrp;
   } else if (kind === 'gosha') {
     // Sleek Swimmer/Cockroach Gosha: sculpted pronotum + split glossy elytra + veined inner hindwings +
     // compound eyes w/ blinking lids + articulated labial palps + 6 hierarchical 2-segment legs + caudal cerci
@@ -3631,36 +4132,74 @@ export function createNpcModel(
       side: THREE.DoubleSide,
     });
 
-    const elytronGeo = prepareOrganicGeo(new THREE.SphereGeometry(0.42, 18, 14));
-    const ribCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.02, 0.6),
-      new THREE.Vector3(0.06, 0.16, 0.1),
-      new THREE.Vector3(0.02, 0.08, -0.65),
-    ]);
-    const elytronRibGeo = new THREE.TubeGeometry(ribCurve, 8, 0.018, 5, false);
-    const innerWingGeo = new THREE.PlaneGeometry(0.34, 1.12, 2, 4);
-    innerWingGeo.rotateX(Math.PI / 2);
+    // Layered sculpted curved elytra w/ raised branching venation ribs & sculpted veined membranous hindwings
+    const elytronVenationGeo = (() => {
+      const medianCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.02, 0.14, 0.56),
+        new THREE.Vector3(0.06, 0.22, 0.12),
+        new THREE.Vector3(0.03, 0.16, -0.42),
+        new THREE.Vector3(0.0, 0.06, -0.72),
+      ]);
+      const radialCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.06, 0.21, 0.24),
+        new THREE.Vector3(0.14, 0.18, -0.14),
+        new THREE.Vector3(0.1, 0.1, -0.52),
+      ]);
+      const crossCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.03, 0.21, 0.05),
+        new THREE.Vector3(0.13, 0.17, -0.02),
+      ]);
+      return prepareOrganicGeo(
+        mergeNormalizedParts([
+          toGeoMergePart(new THREE.TubeGeometry(medianCurve, 10, 0.015, 5, false)),
+          toGeoMergePart(new THREE.TubeGeometry(radialCurve, 8, 0.011, 5, false)),
+          toGeoMergePart(new THREE.TubeGeometry(crossCurve, 5, 0.0085, 5, false)),
+        ])
+      );
+    })();
+    const hindWingVeinGeo = (() => {
+      const vCostal = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.02, 0.54),
+        new THREE.Vector3(0.09, 0.052, 0.06),
+        new THREE.Vector3(0.12, 0.025, -0.46),
+      ]);
+      const vAnal = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.02, 0.52),
+        new THREE.Vector3(0.02, 0.044, -0.04),
+        new THREE.Vector3(-0.02, 0.018, -0.44),
+      ]);
+      return prepareOrganicGeo(
+        mergeNormalizedParts([
+          toGeoMergePart(new THREE.TubeGeometry(vCostal, 9, 0.009, 5, false)),
+          toGeoMergePart(new THREE.TubeGeometry(vAnal, 9, 0.0075, 5, false)),
+        ])
+      );
+    })();
     const elytra: THREE.Object3D[] = [];
     const innerWings: THREE.Object3D[] = [];
-    [-1, 1].forEach((side) => {
+    for (let w = 0; w < 2; w++) {
+      const side: -1 | 1 = w === 0 ? -1 : 1;
       const elytronGrp = new THREE.Group();
-      elytronGrp.position.set(side * 0.18, 0.46, -0.14);
+      elytronGrp.position.set(side * 0.18, 0.44, -0.14);
       elytronGrp.rotation.y = side * -0.05;
-      const elytron = new THREE.Mesh(elytronGeo, carapaceMat);
-      elytron.scale.set(0.62, 0.48, 1.85);
+      const elytron = new THREE.Mesh(sculptGoshaElytronGeometry(side), carapaceMat);
       elytron.castShadow = true;
-      const rib = new THREE.Mesh(elytronRibGeo, trimMat);
-      rib.position.set(side * 0.04, 0.11, 0);
+      const rib = new THREE.Mesh(elytronVenationGeo, trimMat);
+      if (side < 0) rib.scale.x = -1;
       elytronGrp.add(elytron, rib);
       bodyRoot.add(elytronGrp);
       elytra.push(elytronGrp);
 
-      const wing = new THREE.Mesh(innerWingGeo, innerWingMat);
-      wing.position.set(side * 0.14, 0.44, -0.18);
-      wing.rotation.y = side * -0.08;
-      bodyRoot.add(wing);
-      innerWings.push(wing);
-    });
+      const wingGrp = new THREE.Group();
+      wingGrp.position.set(side * 0.14, 0.44, -0.18);
+      wingGrp.rotation.y = side * -0.08;
+      const wingMembrane = new THREE.Mesh(sculptGoshaInnerWingGeometry(side), innerWingMat);
+      const wingVeins = new THREE.Mesh(hindWingVeinGeo, trimMat);
+      if (side < 0) wingVeins.scale.x = -1;
+      wingGrp.add(wingMembrane, wingVeins);
+      bodyRoot.add(wingGrp);
+      innerWings.push(wingGrp);
+    }
     animRefs.elytra = elytra;
     animRefs.innerWings = innerWings;
 
@@ -3700,7 +4239,23 @@ export function createNpcModel(
     const gEyes: THREE.Object3D[] = [];
     const gLids: THREE.Object3D[] = [];
     const gPalps: { mesh: THREE.Object3D; side: -1 | 1; baseRotX: number; baseRotZ: number }[] = [];
-    [-1, 1].forEach((side) => {
+    const goshaPalpCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.02, -0.025, 0.05),
+      new THREE.Vector3(0.01, -0.04, 0.1),
+    ]);
+    const goshaPalpGeo = prepareOrganicGeo(
+      mergeNormalizedParts([
+        toGeoMergePart(new THREE.TubeGeometry(goshaPalpCurve, 6, 0.012, 5, false)),
+        (() => {
+          const bulb = toGeoMergePart(new THREE.SphereGeometry(0.018, 6, 6));
+          bulb.translate(0.01, -0.04, 0.1);
+          return bulb;
+        })(),
+      ])
+    );
+    for (let e = 0; e < 2; e++) {
+      const side: -1 | 1 = e === 0 ? -1 : 1;
       const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeMed, eyeMat);
       eye.scale.setScalar(0.95);
       eye.position.set(side * 0.14, 0.04, 0.11);
@@ -3720,12 +4275,13 @@ export function createNpcModel(
       gEyes.push(eye);
       gLids.push(lid);
 
-      const palp = new THREE.Mesh(NPC_SHARED_GEOS.palpTiny, antMat);
-      palp.position.set(side * 0.08, -0.07, 0.18);
-      palp.rotation.set(0.75, 0, -side * 0.3);
+      const palp = new THREE.Mesh(goshaPalpGeo, antMat);
+      if (side < 0) palp.scale.x = -1;
+      palp.position.set(side * 0.08, -0.06, 0.16);
+      palp.rotation.set(0.32, 0, -side * 0.24);
       head.add(palp);
-      gPalps.push({ mesh: palp, side: side as -1 | 1, baseRotX: 0.75, baseRotZ: -side * 0.3 });
-    });
+      gPalps.push({ mesh: palp, side, baseRotX: 0.32, baseRotZ: -side * 0.24 });
+    }
     animRefs.npcEyes = gEyes;
     animRefs.lids = gLids;
     animRefs.palps = gPalps;
@@ -3738,7 +4294,8 @@ export function createNpcModel(
     ]);
     const antGeo = prepareOrganicGeo(new THREE.TubeGeometry(antCurve, 12, 0.016, 6, false));
     const antTipGeo = new THREE.SphereGeometry(0.026, 6, 6);
-    [-1, 1].forEach((side) => {
+    for (let a = 0; a < 2; a++) {
+      const side = a === 0 ? -1 : 1;
       const ant = new THREE.Mesh(antGeo, antMat);
       ant.position.set(side * 0.12, 0.45, 0.88);
       const antTip = new THREE.Mesh(antTipGeo, trimMat);
@@ -3749,11 +4306,24 @@ export function createNpcModel(
       bodyRoot.add(ant);
       if (side < 0) animRefs.antLeft = ant;
       else animRefs.antRight = ant;
-    });
+    }
 
-    // 6 hierarchical 2-segment running legs (hip -> femur -> tibiaPivot) + deterministic baseRotX
+    // 6 hierarchical 2-segment running legs (hip -> femur -> tibiaPivot w/ tarsal spurs) + deterministic baseRotX
     const femurGeo = new THREE.CylinderGeometry(0.024, 0.032, 0.28, 6);
-    const tibiaGeo = new THREE.CylinderGeometry(0.014, 0.022, 0.32, 6);
+    const tibiaWithSpursGeo = (() => {
+      const parts: THREE.BufferGeometry[] = [
+        toGeoMergePart(new THREE.CylinderGeometry(0.014, 0.022, 0.32, 6)),
+      ];
+      const spurProto = new THREE.ConeGeometry(0.008, 0.075, 4);
+      for (let s = 0; s < 3; s++) {
+        const spur = toGeoMergePart(spurProto, false);
+        spur.rotateX(-0.95);
+        spur.translate(0, -0.03 - s * 0.075, -0.028);
+        parts.push(spur);
+      }
+      spurProto.dispose();
+      return prepareOrganicGeo(mergeNormalizedParts(parts));
+    })();
     const goshaLegs: NonNullable<NpcAnimRig['goshaLegs']> = [];
     for (let i = 0; i < 6; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -3767,7 +4337,7 @@ export function createNpcModel(
       femur.rotation.z = -side * 1.1;
       const tibia = new THREE.Group();
       tibia.position.set(side * 0.22, -0.05, 0);
-      const tibiaMesh = new THREE.Mesh(tibiaGeo, antMat);
+      const tibiaMesh = new THREE.Mesh(tibiaWithSpursGeo, antMat);
       tibiaMesh.position.set(side * 0.05, -0.14, -row * 0.03);
       tibiaMesh.rotation.z = side * 0.35;
       tibia.add(tibiaMesh);
@@ -3778,13 +4348,14 @@ export function createNpcModel(
     animRefs.goshaLegs = goshaLegs;
 
     const cerci: THREE.Object3D[] = [];
-    [-1, 1].forEach((side) => {
+    for (let c = 0; c < 2; c++) {
+      const side = c === 0 ? -1 : 1;
       const cercus = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.22, 6), antMat);
       cercus.position.set(side * 0.14, 0.38, -0.92);
       cercus.rotation.set(-Math.PI * 0.56, side * 0.35, 0);
       bodyRoot.add(cercus);
       cerci.push(cercus);
-    });
+    }
     animRefs.cerci = cerci;
   } else if (kind === 'fleas') {
     // Trio of Siphonaptera acrobat fleas w/ 4 tergite rings, pronotal comb, circus sash & feather crests, hierarchical resilin legs
@@ -3814,7 +4385,8 @@ export function createNpcModel(
     const crestPlumeGeo = new THREE.ConeGeometry(0.045, 0.22, 5);
     const femurGeo = new THREE.CapsuleGeometry(0.035, 0.2, 6, 8);
     const tibiaGeo = new THREE.CylinderGeometry(0.014, 0.022, 0.26, 5);
-    specs.forEach((sp, spIdx) => {
+    for (let spIdx = 0; spIdx < specs.length; spIdx++) {
+      const sp = specs[spIdx];
       const flea = new THREE.Group();
       flea.position.set(sp.x, sp.y, sp.z);
       flea.rotation.y = sp.yaw;
@@ -3862,7 +4434,8 @@ export function createNpcModel(
       const tibias: THREE.Object3D[] = [];
       const lids: THREE.Object3D[] = [];
       const palps: THREE.Object3D[] = [];
-      [-1, 1].forEach((side) => {
+      for (let e = 0; e < 2; e++) {
+        const side = e === 0 ? -1 : 1;
         const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeSmall, eyeMat);
         eye.scale.setScalar(0.85);
         eye.position.set(side * 0.072, 0.02, 0.06);
@@ -3899,11 +4472,11 @@ export function createNpcModel(
         flea.add(hip);
         femurs.push(hip);
         tibias.push(tibiaPivot);
-      });
+      }
 
       bodyRoot.add(flea);
       fleaGroups.push({ grp: flea, femurs, tibias, lids, palps, head, baseY: sp.y });
-    });
+    }
     animRefs.fleas = fleaGroups;
   } else {
     // Elder Tikhon: Ancient moss-draped tardigrade matriarch with scarred armor plates, silver wisdom cirri,
@@ -3960,7 +4533,9 @@ export function createNpcModel(
 
     const elderPlates: { mesh: THREE.Object3D; baseY: number }[] = [];
     const elderPlateStudGeo = new THREE.SphereGeometry(0.024, 6, 6);
-    [0.44, 0.12, -0.22, -0.54].forEach((tz, idx) => {
+    const elderPlateZ = [0.44, 0.12, -0.22, -0.54];
+    for (let idx = 0; idx < elderPlateZ.length; idx++) {
+      const tz = elderPlateZ[idx];
       const py = 0.68 - idx * 0.02;
       const p = new THREE.Mesh(
         sculptTergitePlateGeometry(0.58 - idx * 0.03, 0.31, 0.26, 22, 14),
@@ -3969,14 +4544,15 @@ export function createNpcModel(
       p.position.set(0, py, tz);
       p.castShadow = true;
       // Weathered brass rivets flanking Elder's dorsal tergite plates
-      [-0.24, 0.24].forEach((rx) => {
+      for (let r = 0; r < 2; r++) {
+        const rx = r === 0 ? -0.24 : 0.24;
         const stud = new THREE.Mesh(elderPlateStudGeo, mats.brushedMetalMat);
         stud.position.set(rx, 0.19, 0.02);
         p.add(stud);
-      });
+      }
       bodyRoot.add(p);
       elderPlates.push({ mesh: p, baseY: py });
-    });
+    }
     animRefs.elderPlates = elderPlates;
 
     const mossCloak = new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 12), mossMat);
@@ -4007,22 +4583,24 @@ export function createNpcModel(
     const elderSpores: THREE.Object3D[] = [];
     const elderSporeStalkGeo = new THREE.CylinderGeometry(0.014, 0.022, 0.28, 6);
     const elderSporeBulbGeo = new THREE.SphereGeometry(0.048, 8, 8);
-    [
+    const elderSporeSpecs = [
       [-0.22, 1.12, -0.05, 0.18],
       [0.2, 1.14, -0.26, -0.2],
       [0.02, 1.16, -0.42, 0.08],
-    ].forEach(([sx, sy, sz, tilt]) => {
+    ];
+    for (let s = 0; s < elderSporeSpecs.length; s++) {
+      const sp = elderSporeSpecs[s];
       const sporePivot = new THREE.Group();
-      sporePivot.position.set(sx, sy - 0.14, sz);
+      sporePivot.position.set(sp[0], sp[1] - 0.14, sp[2]);
       const stalk = new THREE.Mesh(elderSporeStalkGeo, mossMat);
       stalk.position.set(0, 0.14, 0);
-      stalk.rotation.z = tilt;
+      stalk.rotation.z = sp[3];
       const bulb = new THREE.Mesh(elderSporeBulbGeo, sporeMat);
-      bulb.position.set(-Math.sin(tilt) * 0.14, 0.28, 0);
+      bulb.position.set(-Math.sin(sp[3]) * 0.14, 0.28, 0);
       sporePivot.add(stalk, bulb);
       bodyRoot.add(sporePivot);
       elderSpores.push(sporePivot);
-    });
+    }
     animRefs.elderSpores = elderSpores;
 
     const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.17, 0.24, 14), armorMat);
@@ -4040,20 +4618,23 @@ export function createNpcModel(
     // 3 pairs of silver-white wisdom cirri framing Elder's face
     const cirriGeo = new THREE.ConeGeometry(0.016, 0.24, 6);
     const elderCirri: NonNullable<NpcAnimRig['elderCirri']> = [];
-    [
+    const elderCirriSpecs = [
       [-1, 0.56, 0.72, 0.45],
       [1, 0.56, 0.72, -0.45],
       [-1, 0.46, 0.78, 0.7],
       [1, 0.46, 0.78, -0.7],
       [-1, 0.36, 0.74, 0.95],
       [1, 0.36, 0.74, -0.95],
-    ].forEach(([side, cy, cz, rz]) => {
+    ];
+    for (let c = 0; c < elderCirriSpecs.length; c++) {
+      const ec = elderCirriSpecs[c];
+      const side: -1 | 1 = ec[0] < 0 ? -1 : 1;
       const cirrus = new THREE.Mesh(cirriGeo, cirriMat);
-      cirrus.position.set(side * 0.34, cy, cz);
-      cirrus.rotation.set(0.35, 0, rz);
+      cirrus.position.set(side * 0.34, ec[1], ec[2]);
+      cirrus.rotation.set(0.35, 0, ec[3]);
       bodyRoot.add(cirrus);
-      elderCirri.push({ mesh: cirrus, side: side as -1 | 1, baseRotZ: rz });
-    });
+      elderCirri.push({ mesh: cirrus, side, baseRotZ: ec[3] });
+    }
     animRefs.elderCirri = elderCirri;
 
     const elderEyes: THREE.Object3D[] = [];
@@ -4073,7 +4654,8 @@ export function createNpcModel(
       emissiveIntensity: 0.9,
     });
     const browGeo = new THREE.CapsuleGeometry(0.04, 0.16, 6, 8);
-    [-1, 1].forEach((side) => {
+    for (let e = 0; e < 2; e++) {
+      const side: -1 | 1 = e === 0 ? -1 : 1;
       const eye = new THREE.Mesh(NPC_SHARED_GEOS.eyeLarge, eEyeMat);
       eye.position.set(side * 0.24, 0.66, 0.82);
       const eIris = new THREE.Mesh(NPC_SHARED_GEOS.irisDisc, eIrisMat);
@@ -4093,19 +4675,35 @@ export function createNpcModel(
       bodyRoot.add(eye, lid, brow);
       elderEyes.push(eye);
       elderLids.push(lid);
-      elderBrows.push({ mesh: brow, side: side as -1 | 1 });
-    });
+      elderBrows.push({ mesh: brow, side });
+    }
     animRefs.elderEyes = elderEyes;
     animRefs.lids = elderLids;
     animRefs.elderBrows = elderBrows;
 
-    // 8 hierarchical elder lobopod legs (hip -> femur -> tibiaPivot -> footPivot) + 4 amber claws each
+    // 8 hierarchical elder lobopod legs (hip -> femur -> tibiaPivot -> footPivot) + merged 4-claw clusters (-24 draw calls)
     const femurGeo = new THREE.CapsuleGeometry(0.1, 0.14, 7, 10);
     const tibiaGeo = new THREE.CapsuleGeometry(0.08, 0.11, 6, 8);
     const eClawGeo = new THREE.ConeGeometry(0.02, 0.088, 6);
     const eClawMat = new THREE.MeshPhysicalMaterial({ color: 0x451a03, roughness: 0.2, clearcoat: 0.8 });
+    const buildElderFootClawsGeo = (side: -1 | 1): THREE.BufferGeometry => {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let c = 0; c < 4; c++) {
+        const part = toGeoMergePart(eClawGeo, false);
+        const spread = (c - 1.5) * 0.024;
+        part.rotateX(Math.PI * 0.72);
+        part.rotateZ(-side * 0.14 + (c - 1.5) * 0.08);
+        part.translate(spread + side * 0.015, -0.02, 0.03);
+        parts.push(part);
+      }
+      return mergeNormalizedParts(parts);
+    };
+    const leftClawsGeo = buildElderFootClawsGeo(-1);
+    const rightClawsGeo = buildElderFootClawsGeo(1);
+    eClawGeo.dispose();
+
     const elderLegs: NonNullable<NpcAnimRig['elderLegs']> = [];
-    [
+    const elderLegCoords: readonly [number, number, -1 | 1, number][] = [
       [-0.44, 0.44, -1, 0],
       [0.44, 0.44, 1, 0],
       [-0.51, 0.08, -1, 1],
@@ -4114,7 +4712,9 @@ export function createNpcModel(
       [0.48, -0.28, 1, 2],
       [-0.34, -0.66, -1, 3],
       [0.34, -0.66, 1, 3],
-    ].forEach(([lx, lz, side, row]) => {
+    ];
+    for (let i = 0; i < elderLegCoords.length; i++) {
+      const [lx, lz, side, row] = elderLegCoords[i];
       const hip = new THREE.Group();
       hip.position.set(lx, 0.3, lz);
       const baseHipZ = side * 0.38;
@@ -4128,18 +4728,12 @@ export function createNpcModel(
       tibiaMesh.position.set(0, -0.06, 0);
       const foot = new THREE.Group();
       foot.position.set(0, -0.13, 0.03);
-      for (let c = 0; c < 4; c++) {
-        const claw = new THREE.Mesh(eClawGeo, eClawMat);
-        const spread = (c - 1.5) * 0.024;
-        claw.position.set(spread + side * 0.015, -0.02, 0.03);
-        claw.rotation.set(Math.PI * 0.72, 0, -side * 0.14 + (c - 1.5) * 0.08);
-        foot.add(claw);
-      }
+      foot.add(new THREE.Mesh(side < 0 ? leftClawsGeo : rightClawsGeo, eClawMat));
       tibia.add(tibiaMesh, foot);
       hip.add(femur, tibia);
       bodyRoot.add(hip);
-      elderLegs.push({ hip, tibia, foot, side: side as -1 | 1, row, baseHipZ });
-    });
+      elderLegs.push({ hip, tibia, foot, side, row, baseHipZ });
+    }
     animRefs.elderLegs = elderLegs;
   }
 
@@ -4173,31 +4767,46 @@ export function animateNpcModel(
   const refs = mesh.userData.npcRig as NpcAnimRig | undefined;
   if (!refs) return;
 
-  // Friendly proximity head-turn / gentle orientation toward Tikhon when within ~6m
+  const prevTime = refs.lastAnimTime ?? time;
+  const rawDt = time - prevTime;
+  const npcDt = rawDt > 0 && rawDt < 0.2 ? rawDt : 0.016;
+  refs.lastAnimTime = time;
+
+  // Friendly proximity head-turn / gentle orientation toward Tikhon when within ~6m (dt-damped)
   if (playerPos && distSq < 36 && kind !== 'fleas') {
     const targetYaw = Math.atan2(playerPos.x - mesh.position.x, playerPos.z - mesh.position.z);
     let diff = targetYaw - refs.bodyRoot.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    refs.bodyRoot.rotation.y += diff * (isSpeaking ? 0.085 : 0.04);
+    const turnRate = isSpeaking ? 5.6 : 2.6;
+    refs.bodyRoot.rotation.y += diff * (1 - Math.exp(-turnRate * npcDt));
   }
 
   const talkBoost = isSpeaking ? 1.55 : 1.0;
   const nearSalute = distSq < 36 && playerAction === 'flourish';
   const nearCurious = distSq < 36 && playerAction === 'spray';
 
-  // Universal eyelid blinking (curved lids sweep smoothly over eyeball without flattening iris)
+  // Universal eyelid blinking w/ per-species period desync & asymmetric fast-close / gentle-open curve
   if (refs.lids && tier === 0) {
-    const period = kind === 'elder' ? 5.2 : 3.9;
-    const mod = time % period;
-    const blinkAmt = mod > period - 0.16 ? Math.sin(((mod - (period - 0.16)) / 0.16) * Math.PI) : 0;
+    const period =
+      kind === 'elder' ? 5.2 : kind === 'umo' ? 4.4 : kind === 'semyon' ? 4.8 : kind === 'lucy' ? 3.5 : 3.9;
+    const phaseOffset =
+      kind === 'elder' ? 0.7 : kind === 'umo' ? 1.9 : kind === 'semyon' ? 2.6 : kind === 'dunya' ? 1.1 : 0.3;
+    const mod = ((time + phaseOffset) % period + period) % period;
+    const win = 0.19;
+    let blinkAmt = 0;
+    if (mod > period - win) {
+      const bp = (mod - (period - win)) / win;
+      blinkAmt =
+        bp < 0.32 ? Math.sin((bp / 0.32) * (Math.PI * 0.5)) : Math.cos(((bp - 0.32) / 0.68) * (Math.PI * 0.5));
+    }
     const lidPitch = -0.46 + blinkAmt * 0.85;
     for (let i = 0; i < refs.lids.length; i++) {
       refs.lids[i].rotation.x = lidPitch;
     }
   }
 
-  // Universal NPC eye saccades & subtle player gaze tracking
+  // Universal NPC eye saccades & subtle player gaze tracking (dt-damped)
   const trackedEyes = refs.npcEyes ?? refs.elderEyes;
   if (trackedEyes && tier === 0) {
     const saccadeStep = Math.floor(time * 1.15);
@@ -4212,8 +4821,8 @@ export function animateNpcModel(
       gazePitch += isSpeaking ? 0.06 : 0.02;
     }
     for (let i = 0; i < trackedEyes.length; i++) {
-      trackedEyes[i].rotation.y = THREE.MathUtils.damp(trackedEyes[i].rotation.y, gazeYaw, 10, 0.016);
-      trackedEyes[i].rotation.x = THREE.MathUtils.damp(trackedEyes[i].rotation.x, gazePitch, 10, 0.016);
+      trackedEyes[i].rotation.y = THREE.MathUtils.damp(trackedEyes[i].rotation.y, gazeYaw, 10, npcDt);
+      trackedEyes[i].rotation.x = THREE.MathUtils.damp(trackedEyes[i].rotation.x, gazePitch, 10, npcDt);
     }
   }
 
@@ -4238,68 +4847,104 @@ export function animateNpcModel(
 
   if (kind === 'bubble') {
     const excite = nearSalute || nearCurious ? 1.75 : talkBoost;
+    const targetCrownSpeed = 8.5 * excite;
+    refs.crownSpeed = THREE.MathUtils.damp(refs.crownSpeed ?? targetCrownSpeed, targetCrownSpeed, 5.5, npcDt);
+    refs.crownPhase = (refs.crownPhase ?? time * 8.5) + refs.crownSpeed * npcDt;
+    const cPhase = refs.crownPhase;
+    const cWobble = Math.sin(time * 2.8) * (isSpeaking ? 0.2 : 0.08);
     if (refs.spinCrownA) {
-      refs.spinCrownA.rotation.z = time * 8.5 * excite;
-      refs.spinCrownA.rotation.y = Math.sin(time * 2.8) * (isSpeaking ? 0.2 : 0.08);
+      refs.spinCrownA.rotation.z = cPhase;
+      refs.spinCrownA.rotation.y = cWobble;
     }
     if (refs.spinCrownB) {
-      refs.spinCrownB.rotation.z = -time * 8.5 * excite;
-      refs.spinCrownB.rotation.y = -Math.sin(time * 2.8) * (isSpeaking ? 0.2 : 0.08);
+      refs.spinCrownB.rotation.z = -cPhase;
+      refs.spinCrownB.rotation.y = -cWobble;
     }
+    const targetHaloSpeed = isSpeaking ? 1.85 : 0.95;
+    refs.haloPhase = (refs.haloPhase ?? time * 0.95) + targetHaloSpeed * npcDt;
     if (refs.bubbleWaistHalo && tier === 0) {
-      refs.bubbleWaistHalo.rotation.y = -time * (isSpeaking ? 1.85 : 0.95);
+      refs.bubbleWaistHalo.rotation.y = -refs.haloPhase;
+      refs.bubbleWaistHalo.rotation.x = Math.sin(time * 1.45) * 0.06;
       refs.bubbleWaistHalo.position.y = 0.76 + Math.sin(time * 2.6) * 0.035;
     }
     if (refs.pedalium && tier === 0) {
-      refs.pedalium.rotation.y = Math.sin(time * 3.1) * 0.16;
-      refs.pedalium.rotation.x = Math.cos(time * 2.4) * 0.09;
-      refs.pedalium.rotation.z = -Math.sin(time * 1.9) * 0.12;
+      refs.pedalium.rotation.y = Math.sin(time * 3.1 - 0.35) * 0.17;
+      refs.pedalium.rotation.x = Math.cos(time * 2.4 - 0.25) * 0.1;
+      refs.pedalium.rotation.z = -Math.sin(time * 1.9 - 0.4) * 0.13;
     }
     if (refs.mastax && tier === 0) {
-      refs.mastax.scale.setScalar(1 + Math.sin(time * (isSpeaking ? 13 : 6.5)) * (isSpeaking ? 0.18 : 0.12));
+      const mFreq = isSpeaking ? 13 : 6.5;
+      const mPulse = Math.sin(time * mFreq);
+      const mScale = 1 + (mPulse > 0 ? mPulse * 0.18 : mPulse * 0.1) * (isSpeaking ? 1.15 : 0.85);
+      refs.mastax.scale.setScalar(mScale);
     }
     if (refs.mastaxJaws && tier === 0) {
       const chewFreq = isSpeaking ? 15 : 8;
-      const chew = Math.sin(time * chewFreq) * 0.34;
-      const chewPitch = Math.cos(time * chewFreq) * 0.16;
+      const chew = Math.sin(time * chewFreq) * 0.36;
+      const chewPitch = Math.cos(time * chewFreq - 0.3) * 0.18;
       for (let i = 0; i < refs.mastaxJaws.length; i++) {
         const j = refs.mastaxJaws[i];
         j.mesh.rotation.z = j.side * (0.55 + chew);
         j.mesh.rotation.x = 0.3 + chewPitch;
       }
     }
-    refs.bodyRoot.position.y = Math.sin(time * (isSpeaking ? 3.8 : 2.4)) * (isSpeaking ? 0.09 : 0.06);
-    refs.bodyRoot.rotation.z = Math.sin(time * 1.9) * (isSpeaking ? 0.06 : 0.035);
+    const bob = Math.sin(time * (isSpeaking ? 3.8 : 2.4));
+    refs.bodyRoot.position.y = bob * (isSpeaking ? 0.09 : 0.06);
+    refs.bodyRoot.rotation.z = Math.sin(time * 1.9) * (isSpeaking ? 0.065 : 0.035);
+    refs.bodyRoot.rotation.x = Math.cos(time * 2.1) * 0.03;
   } else if (kind === 'umo') {
     const breath = Math.sin(time * 1.4);
+    const footWave = Math.sin(time * 1.9);
     const duckAmt = nearSalute ? 0.08 : 0;
-    refs.bodyRoot.scale.set(1 + breath * 0.022 + duckAmt, 1 - breath * 0.015 - duckAmt, 1 + breath * 0.022 + duckAmt);
+    refs.bodyRoot.scale.set(
+      1 + breath * 0.022 + duckAmt,
+      1 - breath * 0.015 - duckAmt,
+      1 + breath * 0.022 + duckAmt
+    );
+    if (refs.umoFoot && tier === 0) {
+      refs.umoFoot.scale.set(1.06 + footWave * 0.024, 0.56 - footWave * 0.015, 1.0 + Math.cos(time * 1.9) * 0.022);
+      refs.umoFoot.position.z = 0.05 + footWave * 0.014;
+    }
+    if (refs.umoShell && tier === 0) {
+      // Heavy shell counter-rocks lazily with lag behind foot wave & speech nod
+      const shellRockZ = Math.sin(time * 1.4 - 0.55) * (isSpeaking ? 0.048 : 0.026);
+      const shellRockX = Math.cos(time * 1.9 - 0.65) * 0.024;
+      refs.umoShell.rotation.set(0.15 + shellRockX, 0.4, Math.PI / 2 - 0.18 + shellRockZ);
+    }
     if (refs.head && tier === 0) {
-      refs.head.rotation.y = Math.sin(time * (isSpeaking ? 2.6 : 0.95)) * (isSpeaking ? 0.16 : 0.08);
-      refs.head.rotation.x = isSpeaking ? Math.sin(time * 6.5) * 0.07 : nearSalute ? 0.12 : 0;
+      refs.head.rotation.y = Math.sin(time * (isSpeaking ? 2.6 : 0.95)) * (isSpeaking ? 0.16 : 0.085);
+      refs.head.rotation.x = isSpeaking
+        ? Math.sin(time * 6.5) * 0.07
+        : nearSalute
+          ? 0.12
+          : Math.sin(time * 1.4 - 0.25) * 0.032;
+      refs.head.rotation.z = Math.sin(time * 0.95 - 0.35) * 0.04;
     }
     if (refs.mouthFlap && tier === 0) {
-      const mouthOpen = isSpeaking ? Math.abs(Math.sin(time * 10.2)) * 0.42 : Math.sin(time * 1.6) * 0.06;
+      const mouthOpen = isSpeaking ? Math.abs(Math.sin(time * 10.2)) * 0.42 : Math.max(0, Math.sin(time * 1.6)) * 0.09;
       refs.mouthFlap.scale.y = 1 + mouthOpen;
     }
     if (refs.antLeft) {
-      refs.antLeft.rotation.x = Math.sin(time * 2.1 * talkBoost) * 0.14 - (nearCurious ? 0.24 : 0);
-      refs.antLeft.rotation.z = Math.cos(time * 1.4) * 0.08;
+      refs.antLeft.rotation.x = Math.sin(time * 2.1 * talkBoost) * 0.15 - (nearCurious ? 0.26 : 0);
+      refs.antLeft.rotation.z = Math.cos(time * 1.4 - 0.2) * 0.09;
     }
     if (refs.antRight) {
-      refs.antRight.rotation.x = Math.cos(time * 1.9 * talkBoost) * 0.14 - (nearCurious ? 0.24 : 0);
-      refs.antRight.rotation.z = -Math.sin(time * 1.3) * 0.08;
+      refs.antRight.rotation.x = Math.cos(time * 1.9 * talkBoost + 0.35) * 0.15 - (nearCurious ? 0.26 : 0);
+      refs.antRight.rotation.z = -Math.sin(time * 1.3 - 0.2) * 0.09;
     }
     if (refs.feelers && tier === 0) {
       const feelerFreq = isSpeaking ? 8.5 : 2.4;
-      const feelerAmp = isSpeaking || nearCurious ? 0.24 : 0.07;
+      const feelerAmp = isSpeaking || nearCurious ? 0.24 : 0.085;
       for (let idx = 0; idx < refs.feelers.length; idx++) {
-        refs.feelers[idx].rotation.x = 0.85 + Math.sin(time * feelerFreq + idx * 1.2) * feelerAmp;
+        refs.feelers[idx].rotation.x = 0.85 + Math.sin(time * feelerFreq + idx * 1.35) * feelerAmp;
+        refs.feelers[idx].rotation.z = (idx === 0 ? 1 : -1) * Math.cos(time * feelerFreq * 0.7) * 0.06;
       }
     }
     if (refs.lantern && tier === 0) {
-      refs.lantern.rotation.z = Math.sin(time * (nearSalute ? 5.2 : 2.4)) * (nearSalute ? 0.28 : 0.16);
-      refs.lantern.rotation.x = Math.cos(time * 1.8) * 0.09;
+      const targetSwing = Math.sin(time * (nearSalute ? 5.2 : 2.2) - 0.5) * (nearSalute ? 0.28 : 0.15) - Math.sin(time * 1.4 - 0.55) * 0.06;
+      refs.lanternAngleZ = THREE.MathUtils.damp(refs.lanternAngleZ ?? targetSwing, targetSwing, 7.5, npcDt);
+      refs.lantern.rotation.z = refs.lanternAngleZ;
+      refs.lantern.rotation.x = Math.cos(time * 1.8 - 0.4) * 0.09;
     }
   } else if (kind === 'lucy') {
     const reactBoost = nearCurious || nearSalute ? 1.6 : 1.0;
@@ -4326,25 +4971,35 @@ export function animateNpcModel(
       refs.haloPearls.position.y = 0.72 + Math.sin(time * 3.1) * 0.045;
     }
   } else if (kind === 'dunya') {
-    const hopFreq = isSpeaking || nearSalute ? 6.2 : 4.2;
-    const bounceAmp = nearSalute ? 0.22 : distSq < 36 ? 0.15 : 0.07;
-    refs.bodyRoot.position.y = Math.abs(Math.sin(time * hopFreq)) * bounceAmp;
-    refs.bodyRoot.rotation.x = Math.cos(time * hopFreq) * (nearSalute ? 0.13 : 0.065);
+    // Asymmetric Cladocera hop-sink swim cycle: rapid upward antenna power stroke, slow ballistic sink glide
+    const hopFreq = isSpeaking || nearSalute ? 5.6 : 3.9;
+    const bounceAmp = nearSalute ? 0.24 : distSq < 36 ? 0.16 : 0.08;
+    const cycle = (time * (hopFreq / Math.PI)) % 1;
+    const thrustPhase = cycle < 0.38 ? Math.sin((cycle / 0.38) * (Math.PI * 0.5)) : Math.cos(((cycle - 0.38) / 0.62) * (Math.PI * 0.5));
+    const shapedHop = Math.pow(Math.max(0, thrustPhase), 0.82);
+    const strokeVel = cycle < 0.38 ? 1.0 : -0.55;
+    refs.bodyRoot.position.y = shapedHop * bounceAmp;
+    refs.bodyRoot.rotation.x = (cycle < 0.38 ? -0.11 : 0.075) * (nearSalute ? 1.35 : 1.0);
+    refs.bodyRoot.rotation.z = Math.sin(time * 2.1) * 0.032;
+
+    const antCycle = Math.sin(cycle * Math.PI * 2);
+    const antLag = Math.sin(cycle * Math.PI * 2 - 0.52);
+    const strokeAmp = nearSalute ? 0.42 : isSpeaking ? 0.32 : 0.24;
     if (refs.antLeft) {
-      refs.antLeft.rotation.z = Math.sin(time * 7.4 * talkBoost) * (nearSalute ? 0.36 : 0.24);
-      refs.antLeft.rotation.x = Math.cos(time * 7.4 * talkBoost) * 0.14;
+      refs.antLeft.rotation.z = antCycle * strokeAmp;
+      refs.antLeft.rotation.x = strokeVel * 0.16;
     }
     if (refs.antRight) {
-      refs.antRight.rotation.z = -Math.sin(time * 7.4 * talkBoost) * (nearSalute ? 0.36 : 0.24);
-      refs.antRight.rotation.x = Math.cos(time * 7.4 * talkBoost) * 0.14;
+      refs.antRight.rotation.z = -antCycle * strokeAmp;
+      refs.antRight.rotation.x = strokeVel * 0.16;
     }
     if (tier === 0) {
-      if (refs.antLeftElbow) refs.antLeftElbow.rotation.y = Math.cos(time * 7.4 * talkBoost) * 0.26;
-      if (refs.antRightElbow) refs.antRightElbow.rotation.y = -Math.cos(time * 7.4 * talkBoost) * 0.26;
+      if (refs.antLeftElbow) refs.antLeftElbow.rotation.y = antLag * 0.34;
+      if (refs.antRightElbow) refs.antRightElbow.rotation.y = -antLag * 0.34;
       if (refs.dunyaPlumes) {
-        const fan = Math.sin(time * 9.5 * talkBoost) * 0.24;
+        const fanSpread = antLag * (cycle < 0.38 ? 0.32 : 0.16);
         for (let p = 0; p < refs.dunyaPlumes.length; p++) {
-          refs.dunyaPlumes[p].rotation.y = (p % 2 === 0 ? 1 : -1) * fan;
+          refs.dunyaPlumes[p].rotation.y = (p % 2 === 0 ? 1 : -1) * fanSpread;
         }
       }
       if (refs.mouthFlap) {
@@ -4354,72 +5009,92 @@ export function animateNpcModel(
       if (refs.thoracicLimbs) {
         const limbAmp = nearSalute ? 0.48 : 0.35;
         for (let idx = 0; idx < refs.thoracicLimbs.length; idx++) {
-          refs.thoracicLimbs[idx].rotation.x = 0.8 + Math.sin(time * 11 * talkBoost + idx * 0.8) * limbAmp;
+          refs.thoracicLimbs[idx].rotation.x = 0.8 + Math.sin(time * 11 * talkBoost - idx * 0.72) * limbAmp;
         }
       }
     }
   } else if (kind === 'semyon') {
     const hum = Math.sin(time * 1.3);
     refs.bodyRoot.scale.set(1 + hum * 0.015, 1 - hum * 0.012, 1 + hum * 0.015);
+    refs.bodyRoot.rotation.z = Math.sin(time * 0.78) * 0.018;
     if (refs.head && tier === 0) {
       refs.head.rotation.y = Math.sin(time * (isSpeaking ? 2.4 : 0.9)) * 0.15;
-      refs.head.rotation.x = isSpeaking ? Math.sin(time * 5.8) * 0.08 : nearSalute ? -0.1 : 0;
-      refs.head.rotation.z = Math.sin(time * 0.72) * 0.065;
+      refs.head.rotation.x = (isSpeaking ? Math.sin(time * 5.8) * 0.08 : nearSalute ? -0.1 : Math.sin(time * 1.3 - 0.3) * 0.025);
+      refs.head.rotation.z = Math.sin(time * 0.72 - 0.25) * 0.068;
     }
     if (refs.monocleChain && tier === 0) {
-      refs.monocleChain.rotation.z = Math.sin(time * (nearSalute ? 5.0 : 2.4)) * (nearSalute ? 0.22 : 0.12);
-      refs.monocleChain.rotation.x = Math.cos(time * 1.9) * 0.06;
+      const chainLag = isSpeaking ? Math.sin(time * 4.8 - 0.5) * 0.16 : 0;
+      refs.monocleChain.rotation.z = Math.sin(time * (nearSalute ? 5.0 : 2.4) - 0.35) * (nearSalute ? 0.22 : 0.12) + chainLag;
+      refs.monocleChain.rotation.x = Math.cos(time * 1.9 - 0.3) * 0.06;
+    }
+    if (refs.semyonScroll && tier === 0) {
+      refs.semyonScroll.rotation.z = Math.PI / 2 + (isSpeaking ? Math.sin(time * 2.6 - 0.4) * 0.065 : Math.sin(time * 1.1) * 0.02);
+    }
+    if (refs.semyonQuill && tier === 0) {
+      const scribble = isSpeaking ? Math.sin(time * 8.4) * 0.14 : nearSalute ? -0.22 : Math.sin(time * 1.5 - 0.45) * 0.04;
+      refs.semyonQuill.rotation.z = -0.62 + scribble;
+      refs.semyonQuill.rotation.x = -0.35 + (isSpeaking ? Math.cos(time * 6.2) * 0.09 : 0);
     }
     if (refs.bristles && tier === 0) {
       const bAmp = nearSalute ? 0.16 : 0.085;
       for (let idx = 0; idx < refs.bristles.length; idx++) {
         const b = refs.bristles[idx];
-        b.mesh.rotation.z = b.baseRotZ + Math.sin(time * 2.1 + idx * 1.1) * bAmp;
+        b.mesh.rotation.z = b.baseRotZ + Math.sin(time * 2.1 - idx * 0.85) * bAmp;
       }
     }
     if (refs.miteLegs && tier === 0) {
       const legFreq = isSpeaking ? 3.2 : 1.5;
       for (let idx = 0; idx < refs.miteLegs.length; idx++) {
-        refs.miteLegs[idx].rotation.y = Math.sin(time * legFreq + idx * 0.7) * 0.045;
-        refs.miteLegs[idx].rotation.z = Math.cos(time * legFreq + idx * 0.7) * 0.032;
+        const diagPhase = (idx % 2 === 0 ? 0 : Math.PI) + Math.floor(idx / 2) * 0.95;
+        const stepLift = Math.max(0, Math.sin(time * legFreq + diagPhase));
+        refs.miteLegs[idx].rotation.y = Math.sin(time * legFreq + diagPhase) * 0.055;
+        refs.miteLegs[idx].rotation.z = stepLift * 0.042 * (idx % 2 === 0 ? -1 : 1);
       }
     }
   } else if (kind === 'gosha') {
     const spurt = nearSalute ? 1.8 : talkBoost;
     if (refs.antLeft) {
-      refs.antLeft.rotation.x = Math.sin(time * 4.2 * spurt) * 0.22;
-      refs.antLeft.rotation.z = Math.cos(time * 3.4 * spurt) * 0.12;
+      refs.antLeft.rotation.x = Math.sin(time * 4.2 * spurt) * 0.24;
+      refs.antLeft.rotation.z = Math.cos(time * 3.4 * spurt - 0.25) * 0.13;
     }
     if (refs.antRight) {
-      refs.antRight.rotation.x = Math.cos(time * 3.9 * spurt) * 0.22;
-      refs.antRight.rotation.z = -Math.sin(time * 3.4 * spurt) * 0.12;
+      refs.antRight.rotation.x = Math.cos(time * 3.9 * spurt + 0.3) * 0.24;
+      refs.antRight.rotation.z = -Math.sin(time * 3.4 * spurt - 0.25) * 0.13;
     }
     if (refs.head && tier === 0) {
-      refs.head.rotation.y = Math.sin(time * (isSpeaking ? 3.2 : 1.7)) * (isSpeaking ? 0.18 : 0.12);
-      refs.head.rotation.x = isSpeaking ? Math.sin(time * 6.4) * 0.08 : 0;
+      refs.head.rotation.y = Math.sin(time * (isSpeaking ? 3.2 : 1.7)) * (isSpeaking ? 0.2 : 0.13);
+      refs.head.rotation.x = isSpeaking ? Math.sin(time * 6.4) * 0.085 : Math.sin(time * 2.3) * 0.03;
+      refs.head.rotation.z = Math.cos(time * 1.7 - 0.3) * 0.04;
     }
     if (refs.elytra && tier === 0) {
-      const flutter = nearSalute ? 0.16 : isSpeaking ? 0.075 : 0.022;
+      const flutter = nearSalute ? 0.16 : isSpeaking ? 0.075 : 0.024;
       const openAmp = Math.abs(Math.sin(time * (nearSalute ? 9.0 : 5.2))) * flutter;
+      const wingLag = Math.abs(Math.sin(time * (nearSalute ? 9.0 : 5.2) - 0.32)) * flutter * 1.25;
       refs.elytra[0].rotation.z = openAmp;
       refs.elytra[1].rotation.z = -openAmp;
       if (refs.innerWings) {
-        refs.innerWings[0].rotation.z = openAmp * 1.25;
-        refs.innerWings[1].rotation.z = -openAmp * 1.25;
+        refs.innerWings[0].rotation.z = wingLag;
+        refs.innerWings[1].rotation.z = -wingLag;
       }
     }
     if (refs.cerci && tier === 0) {
       for (let idx = 0; idx < refs.cerci.length; idx++) {
-        refs.cerci[idx].rotation.z = Math.sin(time * 3.5 + idx) * 0.14;
+        refs.cerci[idx].rotation.z = Math.sin(time * 3.5 - 0.4 + idx * 0.9) * 0.15;
       }
     }
     if (refs.goshaLegs && tier === 0) {
+      // Authentic alternating tripod insect gait (L1-R2-L3 vs R1-L2-R3) w/ swing knee tuck
+      const gaitFreq = isSpeaking ? 6.4 : 4.2;
       for (let idx = 0; idx < refs.goshaLegs.length; idx++) {
         const leg = refs.goshaLegs[idx];
+        const tripodPhase = ((leg.row + (leg.side > 0 ? 1 : 0)) % 2) * Math.PI;
+        const swingSin = Math.sin(time * gaitFreq + tripodPhase);
+        const stanceBend = Math.max(0, swingSin);
         const saluteLift = nearSalute && leg.row === 0 ? -0.58 : 0;
-        const step = Math.sin(time * 4.2 + idx * 1.15) * 0.12;
+        const step = swingSin * 0.14;
         leg.hip.rotation.x = leg.baseRotX + step + saluteLift;
-        leg.tibia.rotation.x = -0.18 + Math.cos(time * 4.2 + idx * 1.15) * 0.16 + (nearSalute && leg.row === 0 ? -0.35 : 0);
+        leg.hip.rotation.z = leg.side * stanceBend * 0.06;
+        leg.tibia.rotation.x = -0.18 - stanceBend * 0.24 + (nearSalute && leg.row === 0 ? -0.35 : 0);
       }
     }
   } else if (kind === 'fleas') {
@@ -4951,16 +5626,45 @@ export function createAmbientMicroFauna(params: {
       const gy = groundHeightAt(nx, nz);
 
       if (a.mode === 'hop') {
-        const hop = Math.abs(Math.sin(time * 3.4 + a.phase)) * 0.72;
-        a.mesh.position.set(nx, gy + a.baseY + hop, nz);
-        a.mesh.rotation.y = Math.atan2(dx, dz);
+        // Ballistic crouch-launch-arc cycle (22% anticipation crouch, 78% parabolic jump)
+        const rawCycle = (time * 1.45 + a.phase * 0.37) % 1;
+        const u = rawCycle < 0 ? rawCycle + 1 : rawCycle;
+        if (u < 0.22) {
+          const c = Math.sin((u / 0.22) * Math.PI);
+          a.mesh.position.set(nx, gy + a.baseY - c * 0.04, nz);
+          a.mesh.rotation.y = Math.atan2(dx, dz);
+          a.mesh.rotation.x = c * 0.16;
+          a.mesh.rotation.z = Math.sin(time * 8.0 + a.phase) * 0.03 * c;
+          a.mesh.scale.set(1.0 + c * 0.09, 1.0 - c * 0.2, 1.0 + c * 0.08);
+        } else {
+          const f = (u - 0.22) / 0.78;
+          const arc = 4.0 * f * (1.0 - f);
+          const velTilt = (0.5 - f) * -0.58;
+          a.mesh.position.set(nx, gy + a.baseY + arc * 0.76, nz);
+          a.mesh.rotation.y = Math.atan2(dx, dz);
+          a.mesh.rotation.x = velTilt;
+          a.mesh.rotation.z = Math.sin(f * Math.PI) * (i % 2 === 0 ? 0.08 : -0.08);
+          a.mesh.scale.set(1.0 - arc * 0.06, 1.0 + arc * 0.09, 1.0 + arc * 0.05);
+        }
       } else if (a.mode === 'roll') {
-        a.mesh.position.set(nx, gy + a.baseY + Math.sin(time * 1.4 + a.phase) * 0.12, nz);
-        a.mesh.rotation.y = time * 0.65 + a.phase;
-        a.mesh.rotation.x = Math.sin(time * 0.4 + a.phase) * 0.25;
+        // Buoyant multi-axis tumbling drift with soft respiratory pulse
+        const pulse = 1.0 + Math.sin(time * 1.85 + a.phase) * 0.035;
+        const driftY = Math.sin(time * 1.35 + a.phase) * 0.13 + Math.cos(time * 0.65 + a.phase * 1.4) * 0.05;
+        a.mesh.position.set(nx, gy + a.baseY + driftY, nz);
+        a.mesh.rotation.y = time * 0.58 + a.phase;
+        a.mesh.rotation.x = Math.sin(time * 0.42 + a.phase) * 0.34;
+        a.mesh.rotation.z = Math.cos(time * 0.36 + a.phase * 0.8) * 0.28;
+        a.mesh.scale.set(pulse, 1.0 / Math.sqrt(pulse), pulse);
       } else {
-        a.mesh.position.set(nx, gy + a.baseY, nz);
-        a.mesh.rotation.y = Math.atan2(dx, dz);
+        // Helical corkscrew swim / serpentine dart with subtle banking roll
+        const heading = Math.atan2(dx, dz);
+        const swimWave = Math.sin(time * 5.2 + a.phase);
+        const bobY = Math.sin(time * 2.1 + a.phase * 1.3) * 0.045;
+        a.mesh.position.set(nx, gy + a.baseY + bobY, nz);
+        a.mesh.rotation.y = heading + swimWave * 0.14;
+        a.mesh.rotation.z = Math.sin(time * 2.6 + a.phase) * 0.16;
+        a.mesh.rotation.x = Math.cos(time * 2.1 + a.phase * 1.3) * 0.08;
+        a.mesh.scale.set(1.0, 1.0, 1.0);
       }
     }
   };

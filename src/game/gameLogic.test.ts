@@ -50,6 +50,8 @@ import {
   buildObjectiveChecklist,
   computeGuideMarker,
   computeEdgeArrow,
+  formatRelativeDirection,
+  getGuideStepAdvice,
 } from './gameLogic';
 import { ACHIEVEMENTS, evaluateAchievements } from './achievements';
 import { advanceDialogue, resolveSusyaDialogueEntry, SUSYA_DIALOGUE } from './dialogue';
@@ -1583,4 +1585,81 @@ test('Chapters 7-14 mechanics: thermal updrafts, dew bounce pads, frost chill ex
   assert.ok(ach.newIds.includes('ach_all_relics_14'));
 });
 
+test('evaluateThermalUpdraft supports zero-GC scratch overload and withstands non-finite coordinates', () => {
+  const scratch = { active: true, liftVelocity: 99 };
+  const activeRef = evaluateThermalUpdraft(9, 0, -5, scratch);
+  assert.strictEqual(activeRef, scratch);
+  assert.equal(activeRef.active, true);
+  assert.ok(activeRef.liftVelocity > 5);
 
+  const inactiveRef = evaluateThermalUpdraft(9, Number.NaN, Number.POSITIVE_INFINITY, scratch);
+  assert.strictEqual(inactiveRef, scratch);
+  assert.equal(inactiveRef.active, false);
+  assert.equal(inactiveRef.liftVelocity, 0);
+
+  const ch7Ref = evaluateThermalUpdraft(7, 0, -5, scratch);
+  assert.strictEqual(ch7Ref, scratch);
+  assert.equal(ch7Ref.active, false);
+  assert.equal(ch7Ref.liftVelocity, 0);
+});
+
+test('updateQuietHour, evaluateDewPadBounce, evaluateMicroClimate, and evaluateThreeDropLayout resist NaN/negative inputs', () => {
+  const s = createInitialSaveState();
+  const qh = updateQuietHour(s, Number.NaN, {
+    isTun: true,
+    movedDistance: Number.NaN,
+    totalSecondsStill: -15,
+  });
+  assert.equal(qh.progress, 0);
+  assert.equal(qh.completed, false);
+  assert.strictEqual(qh.nextState, s);
+
+  assert.equal(evaluateDewPadBounce(9, Number.NaN, -6.5), false);
+  assert.equal(evaluateDewPadBounce(10, 5.5, Number.POSITIVE_INFINITY), false);
+
+  const mcCh12 = evaluateMicroClimate(12, Number.NaN, Number.NaN);
+  assert.equal(mcCh12.kind, 'neutral');
+  assert.equal(mcCh12.drainFactor, 1.38);
+
+  const nanDropRes = evaluateThreeDropLayout(
+    [
+      { x: Number.NaN, z: SUSYA_SILL_POS.z },
+      { x: SUSYA_SILL_POS.x - 1.9, z: SUSYA_SILL_POS.z - 1.1 },
+      { x: SUSYA_SILL_POS.x + 1.9, z: SUSYA_SILL_POS.z - 1.1 },
+    ],
+    SUSYA_SILL_POS
+  );
+  assert.equal(nanDropRes.anglesOk, false);
+});
+
+test('selectAmbientWhisper zero-GC selection respects chapter/flag gates and non-finite dayCount', () => {
+  const s = createInitialSaveState();
+  assert.equal(selectAmbientWhisper(s, 'semyon', 412), null);
+  s.chapter = 6;
+  const whisper = selectAmbientWhisper(s, 'elder', Number.NaN);
+  assert.ok(whisper && whisper.npc === 'elder');
+  const postSusya = { ...s, puzzles: { ...s.puzzles, ch5SusyaRehydrated: true } };
+  const sushenWhisper = selectAmbientWhisper(postSusya, 'sushen', 501);
+  assert.ok(sushenWhisper && sushenWhisper.npc === 'sushen');
+});
+
+test('Guide Mode direction formatting & bilingual step advice cover all 14 chapters cleanly', () => {
+  assert.equal(formatRelativeDirection(null, true), null);
+  assert.equal(formatRelativeDirection(Number.NaN, false), null);
+  assert.equal(formatRelativeDirection(0, true), 'прямо впереди');
+  assert.equal(formatRelativeDirection(Math.PI / 2, false), 'to the right');
+  assert.equal(formatRelativeDirection(-Math.PI / 2, true), 'слева');
+  assert.equal(formatRelativeDirection(Math.PI, false), 'behind you');
+
+  for (const ch of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const) {
+    const s = createInitialSaveState();
+    s.chapter = ch;
+    const steps = buildObjectiveChecklist(s);
+    for (const step of steps) {
+      const ru = getGuideStepAdvice(ch, step.id, true);
+      const en = getGuideStepAdvice(ch, step.id, false);
+      assert.ok(ru.whatToDo.length > 8 && ru.whereToGo.length > 8);
+      assert.ok(en.whatToDo.length > 8 && en.whereToGo.length > 8);
+    }
+  }
+});
